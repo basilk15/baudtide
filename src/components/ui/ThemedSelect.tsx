@@ -12,6 +12,7 @@ type ThemedSelectProps = {
   options: ThemedSelectOption[];
   placeholder: string;
   label: string;
+  announceSelection?: boolean;
   invalid?: boolean;
   compact?: boolean;
   disabled?: boolean;
@@ -19,13 +20,14 @@ type ThemedSelectProps = {
   onChange: (value: string) => void;
 };
 
-export function ThemedSelect({ value, options, placeholder, label, invalid = false, compact = false, disabled = false, menuPlacement = 'bottom', onChange }: ThemedSelectProps) {
+export function ThemedSelect({ value, options, placeholder, label, announceSelection = false, invalid = false, compact = false, disabled = false, menuPlacement = 'bottom', onChange }: ThemedSelectProps) {
   const [open, setOpen] = useState(false);
   const selectRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const listboxId = useId();
   const selected = options.find((option) => option.value === value);
+  const triggerLabel = announceSelection && selected ? `${label}, ${selected.label}` : label;
   const selectedIndex = options.findIndex((option) => option.value === value);
   const [activeIndex, setActiveIndex] = useState(() => selectedIndex >= 0 ? selectedIndex : 0);
 
@@ -126,7 +128,7 @@ export function ThemedSelect({ value, options, placeholder, label, invalid = fal
   };
 
   return <div className={`sd-themed-select ${compact ? 'is-compact' : ''}`} ref={selectRef}>
-    <button ref={triggerRef} className={`sd-themed-select-trigger ${invalid ? 'is-invalid' : ''}`} type="button" aria-label={label} aria-haspopup="listbox" aria-controls={open ? listboxId : undefined} aria-expanded={open} disabled={disabled} onClick={() => open ? closeMenu() : openMenu()} onKeyDown={handleTriggerKeyDown}>
+    <button ref={triggerRef} className={`sd-themed-select-trigger ${invalid ? 'is-invalid' : ''}`} type="button" aria-label={triggerLabel} aria-haspopup="listbox" aria-controls={open ? listboxId : undefined} aria-expanded={open} disabled={disabled} onClick={() => open ? closeMenu() : openMenu()} onKeyDown={handleTriggerKeyDown}>
       <span className={selected ? '' : 'is-placeholder'}>{selected?.label ?? placeholder}</span><ChevronDown size={18} />
     </button>
     {open && <div className={`sd-themed-select-options ${menuPlacement === 'top' ? 'opens-up' : ''}`} id={listboxId} role="listbox" aria-label={label}>
