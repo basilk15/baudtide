@@ -21,10 +21,13 @@ export function CommandSequencePanel({ identity, sessionId, capturePath, sourceN
   const [sequences, setSequences] = useState<CommandSequence[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [editing, setEditing] = useState<CommandSequence | null>(null);
-  const [readable, setReadable] = useState(false);
+  const [readableIdentity, setReadableIdentity] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [run, setRun] = useState<SequenceRunState>(emptyRun);
   const [open, setOpen] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<{ identity: string; sessionId?: string; sequence: CommandSequence } | null>(null);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  const summary = useRef<HTMLElement>(null);
   const runningChange = useRef(onRunningChange); runningChange.current = onRunningChange;
   const mounted = useRef(true);
   const [runner] = useState(() => new CommandSequenceRunner((next) => {
@@ -34,6 +37,7 @@ export function CommandSequencePanel({ identity, sessionId, capturePath, sourceN
   observerRef.current = (event) => runner.observe(event);
   stopRef.current = () => runner.stop();
   useLayoutEffect(() => {
+    setPendingDelete(null);
     if (!enabled) runner.stop('Sequence stopped because this terminal was hidden or disconnected.');
     return () => runner.stop('Sequence stopped because this terminal was hidden, disconnected, or closed.');
   }, [enabled, identity, sessionId, runner]);
@@ -43,16 +47,20 @@ export function CommandSequencePanel({ identity, sessionId, capturePath, sourceN
   }, [runner]);
   useEffect(() => {
     const reload = () => {
-      try { setSequences(loadCommandSequences(identity)); setReadable(true); }
-      catch (e) { setReadable(false); setError(e instanceof Error ? e.message : 'Could not load command sequences.'); }
+      try { setSequences(loadCommandSequences(identity)); setReadableIdentity(identity); }
+      catch (e) { setReadableIdentity(null); setError(e instanceof Error ? e.message : 'Could not load command sequences.'); }
     };
     setSelectedId(''); setEditing(null); setRun(emptyRun); setError(''); reload();
     const changed = (event: Event) => { if ((event as CustomEvent<string>).detail === identity) reload(); };
     window.addEventListener('baudtide:command-sequences', changed);
     return () => window.removeEventListener('baudtide:command-sequences', changed);
   }, [identity]);
+  const readable = readableIdentity === identity;
   const selected = sequences.find((seq) => seq.id === selectedId);
   const locked = run.running;
+  const deleting = pendingDelete?.identity === identity && pendingDelete.sessionId === sessionId && pendingDelete.sequence.id === selectedId
+    ? pendingDelete.sequence : null;
+  const deleteBlocked = !readable || !!editing || locked;
   const patchStep = (id: string, patch: Partial<CommandStep>) => setEditing((seq) => seq ? { ...seq, steps: seq.steps.map((s) => s.id === id ? { ...s, ...patch } : s) } : null);
   const moveStep = (index: number, direction: number) => setEditing((seq) => {
     if (!seq) return null;
@@ -66,22 +74,70 @@ export function CommandSequencePanel({ identity, sessionId, capturePath, sourceN
       saveCommandSequences(identity, next); setSequences(next); setSelectedId(editing.id); setEditing(null); setError('');
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not save the sequence.'); }
   };
+  const closeDelete = (restoreToDelete: boolean) => {
+    setPendingDelete(null);
+    (restoreToDelete ? deleteButton.current : summary.current)?.focus();
+  };
+  const beginDelete = () => {
+    if (!selected || deleteBlocked || runner.running) return;
+    if (deleting) { closeDelete(true); return; }
+    setError('');
+    setPendingDelete({ identity, sessionId, sequence: selected });
+  };
+  const remove = () => {
+    if (!deleting || deleteBlocked || runner.running) return;
+    try {
+      const latest = loadCommandSequences(identity);
+      const current = latest.find((seq) => seq.id === deleting.id);
+      if (!current || JSON.stringify(current) !== JSON.stringify(deleting)) {
+        setSequences(latest);
+        if (!current) setSelectedId('');
+        closeDelete(!!current && !!selected);
+        setError('This sequence changed or was removed. Review the saved sequences and try again.');
+        return;
+      }
+      const next = latest.filter((seq) => seq.id !== deleting.id);
+      saveCommandSequences(identity, next);
+      setSequences(next);
+      setSelectedId('');
+      setError('');
+      closeDelete(false);
+    } catch {
+      setError('Could not delete the sequence. Check storage and try again.');
+    }
+  };
   const start = () => {
-    if (!selected || !sessionId || !capturePath || !enabled || !readable || blocked || runner.running) return;
+    if (!selected || !sessionId || !capturePath || !enabled || !readable || blocked || editing || deleting || runner.running) return;
     setError(''); setOpen(true);
     void runner.run(selected, { sessionId, capturePath, sourceName }, onSend, recordCommandEvent)
       .catch((e: Error) => setError(e.message));
   };
-  return <details className="bt-bench-tool bt-command-sequences" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-    <summary><ListChecks size={16} /><span>Command sequences</span><small>{run.running ? 'Running' : `${sequences.length} saved`}</small></summary>
+  return <details className="bt-bench-tool bt-command-sequences" open={open} onToggle={(e) => {
+    setOpen(e.currentTarget.open);
+    if (!e.currentTarget.open) setPendingDelete(null);
+  }}>
+    <summary ref={summary}><ListChecks size={16} /><span>Command sequences</span><small>{run.running ? 'Running' : `${sequences.length} saved`}</small></summary>
     <div className="bt-tool-body">
       <div className="bt-tool-heading"><p>Run a repeatable bench procedure. Each step sends a command, checks its response, then waits before continuing.</p>
-        <button type="button" className="sd-secondary-button" disabled={locked || !readable || sequences.length >= MAX_COMMAND_SEQUENCES} onClick={() => { setEditing({ id: crypto.randomUUID(), name: '', steps: [newStep(draft)] }); setError(''); }}><Plus size={14} /> New sequence</button></div>
-      <div className="bt-sequence-launcher"><ThemedSelect compact label="Saved command sequence" value={selectedId} placeholder="Choose a saved sequence" disabled={locked || !readable || !!editing} options={sequences.map((seq) => ({ value: seq.id, label: `${seq.name} · ${seq.steps.length} steps` }))} onChange={setSelectedId} />
-        {selected && <button type="button" className="sd-secondary-button" disabled={locked || !readable || !!editing} onClick={() => { setEditing(structuredClone(selected)); setError(''); }}>Edit sequence</button>}
+        <button type="button" className="sd-secondary-button" disabled={locked || !readable || !!deleting || sequences.length >= MAX_COMMAND_SEQUENCES} onClick={() => { setEditing({ id: crypto.randomUUID(), name: '', steps: [newStep(draft)] }); setError(''); }}><Plus size={14} /> New sequence</button></div>
+      <div className="bt-sequence-launcher"><ThemedSelect compact label="Saved command sequence" value={selectedId} placeholder="Choose a saved sequence" disabled={deleteBlocked || !!deleting} options={sequences.map((seq) => ({ value: seq.id, label: `${seq.name} · ${seq.steps.length} steps` }))} onChange={(id) => { if (!deleting) setSelectedId(id); }} />
+        {selected && <button type="button" className="sd-secondary-button" disabled={deleteBlocked || !!deleting} onClick={() => { setEditing(structuredClone(selected)); setError(''); }}>Edit sequence</button>}
+        <button ref={deleteButton} type="button" className="sd-secondary-button" disabled={!selected || deleteBlocked} aria-expanded={!!deleting} onClick={beginDelete}>Delete sequence…</button>
         {locked ? <button type="button" className="sd-secondary-button bt-sequence-stop" onClick={() => runner.stop()}><Square size={14} /> Stop sequence</button>
-          : <button type="button" className="sd-primary-button" disabled={!selected || !enabled || !readable || blocked || !!editing || !capturePath} onClick={start}><CirclePlay size={15} /> Run sequence</button>}
+          : <button type="button" className="sd-primary-button" disabled={!selected || !enabled || deleteBlocked || blocked || !!deleting || !capturePath} onClick={start}><CirclePlay size={15} /> Run sequence</button>}
       </div>
+      {deleting && <div className="bt-sequence-confirm" role="group" aria-label={`Delete command sequence “${deleting.name}”?`} onKeyDown={(event) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeDelete(!!selected && !deleteBlocked);
+      }}>
+        <p>Delete “{deleting.name}” from this device?</p>
+        <div className="bt-tool-actions">
+          <button autoFocus type="button" className="sd-secondary-button" onClick={() => closeDelete(!!selected && !deleteBlocked)}>Cancel</button>
+          <button type="button" className="sd-secondary-button bt-sequence-delete" disabled={deleteBlocked} onClick={remove}>Delete sequence</button>
+        </div>
+      </div>}
       {!sequences.length && !editing && <p className="bt-tool-empty">Start with the command in your composer, then add the rest of your test procedure.</p>}
       {error && <p className="bt-tool-error" role="alert">{error}</p>}
       {editing && <form className="bt-tool-form bt-sequence-editor" onSubmit={(e) => { e.preventDefault(); save(); }}>
