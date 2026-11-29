@@ -59,7 +59,7 @@ function button(label: string, container: ParentNode = host) {
   return control;
 }
 
-const chooser = () => host.querySelector<HTMLButtonElement>('[aria-label="Saved command sequence"]')!;
+const chooser = () => host.querySelector<HTMLButtonElement>('button[aria-label^="Saved command sequence"]')!;
 const prompt = () => host.querySelector('[role="group"][aria-label^="Delete command sequence"]');
 const click = async (control: HTMLButtonElement) => act(async () => control.click());
 
@@ -70,22 +70,66 @@ async function selectFirst() {
   await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 }
 
-it('keeps the chosen duplicate label in confirmation across a library refresh', async () => {
-  const first = { ...selected, id: 'board-a' };
-  const second = { ...neighbor, id: 'board-b' };
-  saveCommandSequences(identity, [first, second]);
+it('starts every option with a unique position even when imported labels look alike', async () => {
+  const commonPrefix = ' '.repeat(120) + 'board'.repeat(7);
+  saveCommandSequences(identity, [
+    sequence(commonPrefix + ' A', 'Calibration'),
+    sequence(commonPrefix + '\tA', ' Calibration '),
+    sequence('#3', '#1 · Calibration · 1 step · Ping'),
+    sequence('board-c', 'Calib  ration'),
+    sequence('board-d', 'Calib\tration'),
+  ]);
+  await render();
+  await click(chooser());
+  const labels = [...host.querySelectorAll('[role="option"]')].map((option) => option.textContent);
+  expect(labels).toEqual([
+    '#1 · Calibration · 1 step · Ping',
+    '#2 · Calibration · 1 step · Ping',
+    '#3 · #1 · Calibration · 1 step · Ping · 1 step',
+    '#4 · Calib  ration · 1 step',
+    '#5 · Calib\tration · 1 step',
+  ]);
+});
+
+it('keeps the chosen label in the prompt and closed picker across a library reorder', async () => {
+  saveCommandSequences(identity, [selected, neighbor]);
   await render();
   await click(chooser());
   const options = [...host.querySelectorAll<HTMLButtonElement>('[role="option"]')];
-  const label = '#board-b · Calibration · 1 step · Ping';
-  expect(options.map((option) => option.textContent)).toEqual(['#board-a · Calibration · 1 step · Ping', label]);
+  const label = options[1].textContent!;
   await click(options[1]);
+  expect.soft(chooser().getAttribute('aria-label')).toBe(`Saved command sequence, ${label}`);
   await click(button('Delete sequence…'));
-  await act(async () => saveCommandSequences(identity, [second]));
+  await act(async () => saveCommandSequences(identity, [neighbor, selected]));
   expect(prompt()?.textContent).toContain(label);
   expect(prompt()?.getAttribute('aria-label')).toContain(label);
+  expect(chooser().textContent).toBe(label);
+  expect(chooser().getAttribute('aria-label')).toBe(`Saved command sequence, ${label}`);
   await click(button('Delete sequence', prompt()!));
-  expect(loadCommandSequences(identity)).toEqual([]);
+  expect(loadCommandSequences(identity)).toEqual([selected]);
+});
+
+it.each(['Calibration', '  Calibration  '])('can delete immediately after saving %j with a padded step name', async (name) => {
+  saveCommandSequences(identity, [neighbor, { ...selected, name: 'Draft' }]);
+  await render();
+  await click(chooser());
+  await click(host.querySelectorAll<HTMLButtonElement>('[role="option"]')[1]);
+  await click(button('Edit sequence'));
+  const [nameInput, stepInput] = host.querySelectorAll<HTMLInputElement>('.bt-sequence-editor input[maxlength="80"]');
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  await act(async () => {
+    setValue.call(nameInput, name);
+    nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+    setValue.call(stepInput, '  Read sensor  ');
+    stepInput.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click(button('Save sequence'));
+  expect(loadCommandSequences(identity)[1]).toMatchObject({ name: 'Calibration', steps: [{ name: 'Read sensor' }] });
+  const label = chooser().textContent;
+  await click(button('Delete sequence…'));
+  await click(button('Delete sequence', prompt()!));
+  expect(loadCommandSequences(identity)).toEqual([neighbor]);
+  expect(label).toBe('#2 · Calibration · 1 step · Read sensor');
 });
 
 it.each(['Cancel', 'Escape'])('names the target, focuses Cancel and preserves storage and selection on %s', async (action) => {
@@ -178,8 +222,10 @@ it.each([
   saveCommandSequences(identity, [selected, neighbor]);
   await render();
   await selectFirst();
+  const label = chooser().textContent;
   await click(button('Delete sequence…'));
   await act(async () => saveCommandSequences(identity, latest));
+  expect.soft(chooser().textContent).toBe(label);
   const writes = vi.spyOn(Storage.prototype, 'setItem');
   await click(button('Delete sequence', prompt()!));
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('changed or was removed');

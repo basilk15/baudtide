@@ -78,6 +78,7 @@
 @media (max-width: 480px) { .bt-comparison > summary { flex-wrap: wrap; padding: 14px 12px; } .bt-comparison > summary small { margin-left: 0; } .bt-comparison-body { padding-inline: 12px; } .bt-comparison-result-heading { flex-wrap: wrap; } .bt-comparison-window > button { min-height: 44px !important; } }
 .bt-sequence-launcher { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 .bt-sequence-launcher > .sd-themed-select { flex: 1; min-width: 180px; }
+.bt-sequence-launcher .sd-themed-select-options button { overflow-wrap: anywhere; }
 .bt-sequence-confirm { margin-top: 12px; padding: 12px; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-control); background: var(--color-app-raised); }
 .bt-sequence-confirm p { margin: 0; overflow-wrap: anywhere; }
 .bt-sequence-confirm .sd-secondary-button.bt-sequence-delete,

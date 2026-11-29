@@ -73,7 +73,7 @@ it('stops a delayed command sequence immediately when its tab closes while nativ
   await act(async () => root.render(<App />));
   await act(async () => vi.advanceTimersByTimeAsync(140));
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Saved command sequence"]')!.click());
-  await act(async () => button('Procedure · 2 steps').click());
+  await act(async () => button('#1 · Procedure · 2 steps').click());
   await act(async () => button('Run sequence').click());
   expect(writes).toEqual(['FIRST\n']);
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close Board"]')!.click());
