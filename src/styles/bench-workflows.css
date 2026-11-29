@@ -78,6 +78,9 @@
 @media (max-width: 480px) { .bt-comparison > summary { flex-wrap: wrap; padding: 14px 12px; } .bt-comparison > summary small { margin-left: 0; } .bt-comparison-body { padding-inline: 12px; } .bt-comparison-result-heading { flex-wrap: wrap; } .bt-comparison-window > button { min-height: 44px !important; } }
 .bt-sequence-launcher { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
 .bt-sequence-launcher > .sd-themed-select { flex: 1; min-width: 180px; }
+.bt-sequence-confirm { margin-top: 12px; padding: 12px; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-control); background: var(--color-app-raised); }
+.bt-sequence-confirm p { margin: 0; overflow-wrap: anywhere; }
+.bt-bench-tool .bt-sequence-delete, .bt-bench-tool .bt-sequence-delete:hover:not(:disabled) { border-color: var(--color-danger); color: var(--color-danger); }
 .bt-bench-tool .bt-sequence-stop { border-color: var(--color-danger); color: var(--color-danger); background: var(--color-surface); }
 .bt-sequence-steps { margin: 16px 0 0; padding: 0; list-style: none; border: 1px solid var(--color-border); border-radius: var(--radius-panel); }
 .bt-sequence-steps > li { padding: 16px; background: var(--color-app-raised); }
