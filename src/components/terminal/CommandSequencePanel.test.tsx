@@ -60,7 +60,7 @@ function button(label: string, container: ParentNode = host) {
 }
 
 const chooser = () => host.querySelector<HTMLButtonElement>('[aria-label="Saved command sequence"]')!;
-const prompt = () => host.querySelector('[role="group"][aria-label="Delete command sequence “Calibration”?"]');
+const prompt = () => host.querySelector('[role="group"][aria-label^="Delete command sequence"]');
 const click = async (control: HTMLButtonElement) => act(async () => control.click());
 
 async function selectFirst() {
@@ -69,6 +69,24 @@ async function selectFirst() {
   // The picker restores focus on the next frame before keyboard navigation continues.
   await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 }
+
+it('keeps the chosen duplicate label in confirmation across a library refresh', async () => {
+  const first = { ...selected, id: 'board-a' };
+  const second = { ...neighbor, id: 'board-b' };
+  saveCommandSequences(identity, [first, second]);
+  await render();
+  await click(chooser());
+  const options = [...host.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+  const label = '#board-b · Calibration · 1 step · Ping';
+  expect(options.map((option) => option.textContent)).toEqual(['#board-a · Calibration · 1 step · Ping', label]);
+  await click(options[1]);
+  await click(button('Delete sequence…'));
+  await act(async () => saveCommandSequences(identity, [second]));
+  expect(prompt()?.textContent).toContain(label);
+  expect(prompt()?.getAttribute('aria-label')).toContain(label);
+  await click(button('Delete sequence', prompt()!));
+  expect(loadCommandSequences(identity)).toEqual([]);
+});
 
 it.each(['Cancel', 'Escape'])('names the target, focuses Cancel and preserves storage and selection on %s', async (action) => {
   saveCommandSequences(identity, [selected, neighbor]);

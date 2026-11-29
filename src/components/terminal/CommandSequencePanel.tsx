@@ -11,6 +11,20 @@ import '../../styles/bench-workflows.css';
 function newStep(draft?: Pick<SerialCommand, 'payload' | 'mode' | 'lineEnding'>): CommandStep {
   return { id: crypto.randomUUID(), name: '', command: draft ? { ...draft } : { payload: '', mode: 'text', lineEnding: 'lf' }, expect: '', timeoutMs: 5000, delayMs: 0 };
 }
+function sequenceOption(sequence: CommandSequence, library: CommandSequence[]) {
+  const siblings = library.filter((other) => other.name === sequence.name && other.id !== sequence.id);
+  const count = sequence.steps.length;
+  const stepCount = `${count} ${count === 1 ? 'step' : 'steps'}`;
+  if (!siblings.length) return { value: sequence.id, label: `${sequence.name} · ${stepCount}`, confirmation: sequence.name };
+
+  // Imported entries can share a longer ID prefix than generated ones.
+  let length = 4;
+  while (length < sequence.id.length && siblings.some((other) => other.id.slice(0, length) === sequence.id.slice(0, length))) {
+    length++;
+  }
+  const label = `#${sequence.id.slice(0, length)} · ${sequence.name} · ${stepCount} · ${sequence.steps[0].name}`;
+  return { value: sequence.id, label, confirmation: label };
+}
 const emptyRun: SequenceRunState = { running: false, name: '', status: '', steps: [] };
 export function CommandSequencePanel({ identity, sessionId, capturePath, sourceName, enabled, blocked, draft, observerRef, stopRef, onSend, onRunningChange }: {
   identity: string; sessionId?: string; capturePath?: string; sourceName: string; enabled: boolean; blocked: boolean;
@@ -25,7 +39,7 @@ export function CommandSequencePanel({ identity, sessionId, capturePath, sourceN
   const [error, setError] = useState('');
   const [run, setRun] = useState<SequenceRunState>(emptyRun);
   const [open, setOpen] = useState(false);
-  const [pendingDelete, setPendingDelete] = useState<{ identity: string; sessionId?: string; sequence: CommandSequence } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ identity: string; sessionId?: string; sequence: CommandSequence; label: string } | null>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
   const summary = useRef<HTMLElement>(null);
   const runningChange = useRef(onRunningChange); runningChange.current = onRunningChange;
@@ -82,7 +96,7 @@ export function CommandSequencePanel({ identity, sessionId, capturePath, sourceN
     if (!selected || deleteBlocked || runner.running) return;
     if (deleting) { closeDelete(true); return; }
     setError('');
-    setPendingDelete({ identity, sessionId, sequence: selected });
+    setPendingDelete({ identity, sessionId, sequence: selected, label: sequenceOption(selected, sequences).confirmation });
   };
   const remove = () => {
     if (!deleting || deleteBlocked || runner.running) return;
@@ -120,19 +134,19 @@ export function CommandSequencePanel({ identity, sessionId, capturePath, sourceN
     <div className="bt-tool-body">
       <div className="bt-tool-heading"><p>Run a repeatable bench procedure. Each step sends a command, checks its response, then waits before continuing.</p>
         <button type="button" className="sd-secondary-button" disabled={locked || !readable || !!deleting || sequences.length >= MAX_COMMAND_SEQUENCES} onClick={() => { setEditing({ id: crypto.randomUUID(), name: '', steps: [newStep(draft)] }); setError(''); }}><Plus size={14} /> New sequence</button></div>
-      <div className="bt-sequence-launcher"><ThemedSelect compact label="Saved command sequence" value={selectedId} placeholder="Choose a saved sequence" disabled={deleteBlocked || !!deleting} options={sequences.map((seq) => ({ value: seq.id, label: `${seq.name} · ${seq.steps.length} steps` }))} onChange={(id) => { if (!deleting) setSelectedId(id); }} />
+      <div className="bt-sequence-launcher"><ThemedSelect compact label="Saved command sequence" value={selectedId} placeholder="Choose a saved sequence" disabled={deleteBlocked || !!deleting} options={sequences.map((seq) => sequenceOption(seq, sequences))} onChange={(id) => { if (!deleting) setSelectedId(id); }} />
         {selected && <button type="button" className="sd-secondary-button" disabled={deleteBlocked || !!deleting} onClick={() => { setEditing(structuredClone(selected)); setError(''); }}>Edit sequence</button>}
         <button ref={deleteButton} type="button" className="sd-secondary-button" disabled={!selected || deleteBlocked} aria-expanded={!!deleting} onClick={beginDelete}>Delete sequence…</button>
         {locked ? <button type="button" className="sd-secondary-button bt-sequence-stop" onClick={() => runner.stop()}><Square size={14} /> Stop sequence</button>
           : <button type="button" className="sd-primary-button" disabled={!selected || !enabled || deleteBlocked || blocked || !!deleting || !capturePath} onClick={start}><CirclePlay size={15} /> Run sequence</button>}
       </div>
-      {deleting && <div className="bt-sequence-confirm" role="group" aria-label={`Delete command sequence “${deleting.name}”?`} onKeyDown={(event) => {
+      {deleting && <div className="bt-sequence-confirm" role="group" aria-label={`Delete command sequence “${pendingDelete?.label}”?`} onKeyDown={(event) => {
         if (event.key !== 'Escape') return;
         event.preventDefault();
         event.stopPropagation();
         closeDelete(!!selected && !deleteBlocked);
       }}>
-        <p>Delete “{deleting.name}” from this device?</p>
+        <p>Delete “{pendingDelete?.label}” from this device?</p>
         <div className="bt-tool-actions">
           <button autoFocus type="button" className="sd-secondary-button" onClick={() => closeDelete(!!selected && !deleteBlocked)}>Cancel</button>
           <button type="button" className="sd-secondary-button bt-sequence-delete" disabled={deleteBlocked} onClick={remove}>Delete sequence</button>
