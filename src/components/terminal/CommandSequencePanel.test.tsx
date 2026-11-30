@@ -70,6 +70,97 @@ async function selectFirst() {
   await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 }
 
+const nameInput = () => host.querySelector<HTMLInputElement>('.bt-sequence-editor input[maxlength="80"]')!;
+
+async function renameDraft(name: string) {
+  const input = nameInput();
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  await act(async () => {
+    setValue.call(input, name);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+it('copies every step from the selected ID and saves a separate editable sequence for this device', async () => {
+  const original = { ...selected, steps: [
+    { ...selected.steps[0], expect: 'PONG', timeoutMs: 1250, delayMs: 250 },
+    { id: 'read', name: 'Read', command: { payload: 'AA 01 FF', mode: 'hex', lineEnding: 'none' }, expect: 'ok', timeoutMs: 3100, delayMs: 0 },
+  ] } satisfies CommandSequence;
+  saveCommandSequences(identity, [neighbor, original]);
+  saveCommandSequences(otherIdentity, [selected]);
+  await render();
+  await click(chooser());
+  await click(host.querySelectorAll<HTMLButtonElement>('[role="option"]')[1]);
+  await click(button('Duplicate sequence'));
+  expect(document.activeElement).toBe(nameInput());
+  expect(nameInput().value).toBe('Calibration (copy)');
+  expect(loadCommandSequences(identity)).toEqual([neighbor, original]);
+  expect(button('Run sequence').disabled).toBe(true);
+  await renameDraft('  Calibration  ');
+  await click(button('Save sequence'));
+  const library = loadCommandSequences(identity);
+  const copy = library[2];
+  expect(library.slice(0, 2)).toEqual([neighbor, original]);
+  expect(copy.name).toBe(original.name);
+  expect(library.slice(0, 2).map((seq) => seq.id)).not.toContain(copy.id);
+  expect(copy.steps.map(({ id, ...step }) => step)).toEqual(original.steps.map(({ id, ...step }) => step));
+  const originalStepIds = original.steps.map((step) => step.id);
+  expect(copy.steps.every((step) => !originalStepIds.includes(step.id))).toBe(true);
+  expect(new Set(copy.steps.map((step) => step.id)).size).toBe(copy.steps.length);
+  expect(chooser().textContent).toContain('#3 · Calibration · 2 steps · Ping');
+  await click(button('Edit sequence'));
+  await renameDraft('Revised copy');
+  await click(button('Save sequence'));
+  expect(loadCommandSequences(identity)).toEqual([neighbor, original, { ...copy, name: 'Revised copy' }]);
+  expect(loadCommandSequences(otherIdentity)).toEqual([selected]);
+  expect(props.onSend).not.toHaveBeenCalled();
+  expect(props.onRunningChange).not.toHaveBeenCalled();
+});
+
+it.each(['Cancel', 'Escape'])('discards a duplicate with %s and restores keyboard focus', async (action) => {
+  const original = { ...selected, name: 'A'.repeat(72) + '😀'.repeat(4) };
+  saveCommandSequences(identity, [original]);
+  await render();
+  expect(button('Duplicate sequence').disabled).toBe(true);
+  await selectFirst();
+  const trigger = button('Duplicate sequence');
+  await click(trigger);
+  expect(nameInput().value).toBe('A'.repeat(72) + ' (copy)');
+  expect(nameInput().value.length).toBeLessThanOrEqual(80);
+  const writes = vi.spyOn(Storage.prototype, 'setItem');
+  if (action === 'Cancel') await click(button('Cancel'));
+  else await act(async () => nameInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(nameInput()).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  expect(chooser().textContent).toContain(original.name);
+  expect(writes).not.toHaveBeenCalled();
+  expect(props.onSend).not.toHaveBeenCalled();
+});
+
+it('blocks duplication at capacity and preserves a draft when the latest library fills before save', async () => {
+  const library = [selected, ...Array.from({ length: MAX_COMMAND_SEQUENCES - 2 }, (_, i) => sequence(`proc-${i}`, `Procedure ${i}`))];
+  const full = [...library, neighbor];
+  saveCommandSequences(identity, full);
+  await render();
+  await selectFirst();
+  expect(button('Duplicate sequence').disabled).toBe(true);
+  expect(button('Edit sequence').disabled).toBe(false);
+  await act(async () => saveCommandSequences(identity, library));
+  await click(button('Duplicate sequence'));
+  localStorage.setItem(`baudtide.command-sequences.v1.${identity}`, JSON.stringify(full));
+  const writes = vi.spyOn(Storage.prototype, 'setItem');
+  await click(button('Save sequence'));
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('24');
+  expect(nameInput().value).toBe('Calibration (copy)');
+  expect(writes).not.toHaveBeenCalled();
+  expect(loadCommandSequences(identity)).toEqual(full);
+  await act(async () => saveCommandSequences(identity, library));
+  await click(button('Save sequence'));
+  expect(loadCommandSequences(identity)).toHaveLength(MAX_COMMAND_SEQUENCES);
+  expect(button('Duplicate sequence').disabled).toBe(true);
+  expect(props.onSend).not.toHaveBeenCalled();
+});
+
 it('starts every option with a unique position even when imported labels look alike', async () => {
   const commonPrefix = ' '.repeat(120) + 'board'.repeat(7);
   saveCommandSequences(identity, [

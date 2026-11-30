@@ -8,13 +8,14 @@ export type StepResult = { stepId: string; name: string; state: 'pending' | 'sen
 export type SequenceRunState = { running: boolean; name: string; status: string; steps: StepResult[] };
 export const MAX_SEQUENCE_STEPS = 16;
 export const MAX_COMMAND_SEQUENCES = 24;
+export const MAX_SEQUENCE_NAME_LENGTH = 80;
 
 export function normalizeCommandSequences(value: unknown): CommandSequence[] | null {
   if (!Array.isArray(value) || value.length > MAX_COMMAND_SEQUENCES) return null;
   const result: CommandSequence[] = [];
   const text = (v: unknown, max: number) => typeof v === 'string' && !!v.trim() && v.length <= max && !/[\r\n\0]/u.test(v);
   for (const seq of value as CommandSequence[]) {
-    if (!seq || !text(seq.id, 160) || !text(seq.name, 80) || result.some((s) => s.id === seq.id)
+    if (!seq || !text(seq.id, 160) || !text(seq.name, MAX_SEQUENCE_NAME_LENGTH) || result.some((s) => s.id === seq.id)
       || !Array.isArray(seq.steps) || !seq.steps.length || seq.steps.length > MAX_SEQUENCE_STEPS) return null;
     const steps: CommandStep[] = [];
     for (const step of seq.steps) {
