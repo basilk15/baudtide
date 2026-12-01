@@ -2,7 +2,7 @@ import { listenDesktop } from './lib/desktop';
 import { watchSnapshot, setDesktopWatchDecoder } from './lib/telemetry/desktopWatches';
 import type { WatchHistoryRow } from './lib/telemetry/watchHistory';
 import type { CaptureEvent } from './lib/captures/captureEvents';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { AppStartupScreen } from './components/app/AppStartupScreen';
 import { CommandPalette, type CommandPaletteAction } from './components/app/CommandPalette';
 import { ConnectionDialog, type ConnectionDialogDefaults, type ConnectionRequest } from './components/connection/ConnectionDialog';
@@ -142,13 +142,16 @@ function App() {
   const [restoreWorkspace, setRestoreWorkspace] = useState<SavedSessionWorkspace | null>(null);
   const [requestedAnalysis, setRequestedAnalysis] = useState<{ id: string; revision: number } | null>(null);
   const benchRestoreBusy = useRef(false);
-  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [requestedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [visualizeCapturePath, setVisualizeCapturePath] = useState<string | null>(null);
   const [requestedEvent, setRequestedEvent] = useState<{ event: CaptureEvent; revision: number } | null>(null);
   const inspectCaptureEvent = (event: CaptureEvent) => { setRequestedEvent({ event, revision: Date.now() }); navigate('visualize'); };
   const [visualizeVisited, setVisualizeVisited] = useState(() => Boolean(loadAnalysisWorkspaces().activeId));
   const [theme, setTheme] = useState<AppTheme>('dark');
+  const themeRevision = useRef(0);
   const [preferences, setPreferences] = useState<BaudTidePreferences>(defaultPreferences);
+  const savedPreferences = useRef(preferences);
+  const preferenceWrites = useRef(Promise.resolve());
   // Native discovery temporarily switches surviving sessions into bounded
   // replay mode. Do not let a new connection race that transition.
   const [nativeRecoveryPending, setNativeRecoveryPending] = useState(nativeRuntime);
@@ -186,8 +189,16 @@ function App() {
   }, [publishNotification]);
   const sessions = useMemo(() => Object.values(liveSessions), [liveSessions]);
   const visualizeSessions = useMemo(() => sessions.map<VisualizeSession>((session) => ({ id: session.id, uiKey: session.uiKey, sessionName: session.sessionName, port: session.port, connectionState: session.connectionState, capturePath: session.logPath, identity: session.workspaceIdentity, legacyIdentity: session.legacyWorkspaceIdentity, deviceIdentity: session.deviceIdentity, baudRate: session.baudRate, settings: session.settings })), [sessions]);
-  const selectedSession = selectedSessionId ? liveSessions[selectedSessionId] : undefined;
+  // A tab can finish closing after another tab was selected or closed.
+  const selectedSession = (requestedSessionId ? liveSessions[requestedSessionId] : undefined) ?? sessions[0];
+  const selectedSessionId = selectedSession?.id ?? null;
   liveSessionsRef.current = liveSessions;
+
+  useEffect(() => {
+    if (requestedSessionId !== selectedSessionId) {
+      setSelectedSessionId((current) => current === requestedSessionId ? selectedSessionId : current);
+    }
+  }, [requestedSessionId, selectedSessionId]);
 
   const findSessionEntryByUiKey = (sessionMap: LiveSessions, uiKey: string) => {
     return Object.entries(sessionMap).find(([, session]) => session.uiKey === uiKey);
@@ -299,8 +310,9 @@ function App() {
           : Promise.resolve({ sessions: [] });
         const saved = await loadPreferences();
         if (cancelled) return;
+        savedPreferences.current = saved;
         setPreferences(saved);
-        setTheme(saved.appearance.theme);
+        if (!themeRevision.current) setTheme(saved.appearance.theme);
         if (!nativeRuntime) return;
 
         const { sessions: activeSessions } = await recovery;
@@ -373,10 +385,34 @@ function App() {
     };
   }, [publishNotification]);
 
-  const saveAppPreferences = async (next: BaudTidePreferences) => {
-    const saved = await savePreferences(next);
-    setPreferences(saved);
-    setTheme(saved.appearance.theme);
+  const saveAppPreferences = (update: BaudTidePreferences | ((current: BaudTidePreferences) => BaudTidePreferences)) => {
+    const revision = themeRevision.current;
+    // Native saves replace the entire settings record. Apply a theme patch after preceding writes.
+    const write = preferenceWrites.current.then(async () => {
+      const next = typeof update === 'function' ? update(savedPreferences.current) : update;
+      const saved = await savePreferences(next);
+      savedPreferences.current = saved;
+      setPreferences(saved);
+      if (themeRevision.current === revision) setTheme(saved.appearance.theme);
+      return saved;
+    });
+    preferenceWrites.current = write.then(() => undefined, () => undefined);
+    return write;
+  };
+
+  const previewTheme = (nextTheme: AppTheme) => {
+    themeRevision.current += 1;
+    setTheme(nextTheme);
+  };
+
+  const saveHeaderTheme = (nextTheme: AppTheme) => {
+    previewTheme(nextTheme);
+    const revision = themeRevision.current;
+    void saveAppPreferences((current) => ({ ...current, appearance: { theme: nextTheme } })).catch((error: unknown) => {
+      if (themeRevision.current === revision) setTheme(savedPreferences.current.appearance.theme);
+      publishNotification({ kind: 'error', title: 'Theme could not be saved',
+        detail: error instanceof Error ? error.message : 'Try changing the theme again.' });
+    });
   };
 
   const chooseLogDirectory = async () => {
@@ -584,10 +620,6 @@ function App() {
         return;
       }
     }
-    const remainingSessions = Object.values(liveSessionsRef.current).filter((candidate) => candidate.id !== currentSessionId);
-    const nextSelected = selectedSessionId === currentSessionId
-      ? remainingSessions[0]?.id ?? null
-      : selectedSessionId;
     setLiveSessions((current) => {
       const entry = findSessionEntryByUiKey(current, reconnectKey);
       if (!entry) return current;
@@ -596,7 +628,6 @@ function App() {
       return remaining;
     });
     delete reconnectReleasedHandles.current[reconnectKey];
-    setSelectedSessionId(nextSelected);
   };
 
   const reconnectSession = async (sessionId: string, automatic = false) => {
@@ -832,35 +863,36 @@ function App() {
     };
   }, []);
 
+  const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || shouldIgnoreGlobalShortcut(event)) return;
+    const key = event.key.toLowerCase();
+    if (nativeRuntime && (event.metaKey || event.ctrlKey) && key === 'f' && selectedSessionId) {
+      event.preventDefault();
+      navigate('sessions');
+      selectedMonitor()?.focusFind();
+      return;
+    }
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Backspace' && selectedSessionId) {
+      event.preventDefault();
+      navigate('sessions');
+      selectedMonitor()?.requestClear();
+      return;
+    }
+    if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
+    if (key === 'n') {
+      event.preventDefault();
+      openConnectionDialog();
+    } else if (event.code === 'Space' && selectedSessionId) {
+      event.preventDefault();
+      navigate('sessions');
+      selectedMonitor()?.toggleDisplayPause();
+    }
+  });
   useEffect(() => {
-    const onShortcut = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || shouldIgnoreGlobalShortcut(event)) return;
-      const key = event.key.toLowerCase();
-      if (nativeRuntime && (event.metaKey || event.ctrlKey) && key === 'f' && selectedSessionId) {
-        event.preventDefault();
-        navigate('sessions');
-        selectedMonitor()?.focusFind();
-        return;
-      }
-      if ((event.metaKey || event.ctrlKey) && event.key === 'Backspace' && selectedSessionId) {
-        event.preventDefault();
-        navigate('sessions');
-        selectedMonitor()?.requestClear();
-        return;
-      }
-      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return;
-      if (key === 'n') {
-        event.preventDefault();
-        openConnectionDialog();
-      } else if (event.code === 'Space' && selectedSessionId) {
-        event.preventDefault();
-        navigate('sessions');
-        selectedMonitor()?.toggleDisplayPause();
-      }
-    };
+    const onShortcut = (event: KeyboardEvent) => handleShortcut(event);
     window.addEventListener('keydown', onShortcut);
     return () => window.removeEventListener('keydown', onShortcut);
-  }, [selectedSessionId]);
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -959,12 +991,12 @@ function App() {
         </div>
         <div className="signaldeck-breadcrumb"><span>BaudTide</span><b>/</b><strong>{page === 'sessions' && selectedSession ? selectedSession.sessionName : pageNames[page]}</strong></div>
         <div className={`signaldeck-preview-label ${nativeRuntime ? 'native' : ''}`}>{nativeRuntime ? 'Desktop mode · serial backend ready' : 'Browser preview · no serial backend'}</div>
-        <div className="signaldeck-topbar-actions"><CommandPalette actions={commandActions} onAction={runCommand} /><TopThemeToggle theme={theme} onThemeChange={(nextTheme) => { setTheme(nextTheme); void saveAppPreferences({ ...preferences, appearance: { theme: nextTheme } }); }} /><NotificationsPanel onInspectEvent={inspectCaptureEvent} notifications={notifications} onMarkRead={markRead} onMarkAllRead={markAllRead} /><WorkspaceProfileMenu onPreferences={() => navigate('preferences')} /></div>
+        <div className="signaldeck-topbar-actions"><CommandPalette actions={commandActions} onAction={runCommand} /><TopThemeToggle theme={theme} onThemeChange={saveHeaderTheme} /><NotificationsPanel onInspectEvent={inspectCaptureEvent} notifications={notifications} onMarkRead={markRead} onMarkAllRead={markAllRead} /><WorkspaceProfileMenu onPreferences={() => navigate('preferences')} /></div>
       </header>
       <div className="signaldeck-content">
         <div hidden={page !== 'sessions'}><SessionsWorkspace layout={terminalLayout} onLayoutChange={setTerminalLayout} onRestoreWorkspace={setRestoreWorkspace} restoreBusy={Boolean(restoreWorkspace)} workspaceVisible={page === 'sessions'} storageLimit={preferences.storage.storageLimitBytes} logDirectory={preferences.storage.logDirectory} onStorageWarning={(title, detail) => publishNotification({ kind: 'error', title, detail })} onStorageSettings={() => navigate('preferences')} onSavedLogs={() => navigate('logs')} sessions={sessions} selectedSessionId={selectedSessionId} onSelect={setSelectedSessionId} onRequestConnection={openConnectionDialog} onDisconnect={disconnectSession} onReconnect={reconnectSession} onReconnectSetup={(sessionId) => { const session = liveSessionsRef.current[sessionId]; if (session) openReconnectSetup({ port: session.port, baudRate: session.baudRate, sessionName: session.sessionName, settings: session.settings, setupNotice: 'Check the intended device and select its current port before connecting.' }); }} onAutoReconnectChange={setSessionAutoReconnect} onLineEndingChange={setSessionLineEnding} onClose={closeSession} onConnectionStateChange={updateSessionState} onNativeSessionEnded={markNativeSessionEnded} onNativeStorageLimit={markNativeStorageLimit} onNativeSessionStartupFailure={releaseNativeSessionAfterStartupFailure} onMonitorRef={(sessionId, monitor) => { monitorRefs.current[sessionId] = monitor; }} /></div>
         {visualizeVisited && <div hidden={page !== 'visualize'}><VisualizeScreen requestedEvent={requestedEvent} onRequestedEventHandled={() => setRequestedEvent(null)} workspaceVisible={page === 'visualize'} nativeEnabled={nativeRuntime} sessions={visualizeSessions} selectedSessionId={selectedSessionId} onSelectSession={setSelectedSessionId} onRequestConnection={openConnectionDialog} onTelemetryAlert={(alert) => publishNotification({ kind: 'alert', ...alert })} requestedAnalysis={requestedAnalysis} onRequestedAnalysisRestored={() => setRequestedAnalysis(null)} requestedCapturePath={visualizeCapturePath} onRequestedCaptureOpened={() => setVisualizeCapturePath(null)} /></div>}
-        {page !== 'sessions' && (page === 'preferences' ? <PreferencesScreen preferences={preferences} nativeEnabled={nativeRuntime} onSave={saveAppPreferences} onThemePreview={setTheme} onChooseLogDirectory={chooseLogDirectory} />
+        {page !== 'sessions' && (page === 'preferences' ? <PreferencesScreen preferences={preferences} theme={theme} nativeEnabled={nativeRuntime} onSave={saveAppPreferences} onThemePreview={previewTheme} onChooseLogDirectory={chooseLogDirectory} />
           : page === 'help' ? <HelpFeedbackPanel nativeEnabled={nativeRuntime} openSessionCount={sessions.length} activeSessionCount={sessions.filter((session) => session.native && session.connectionState === 'connected').length} />
             : page === 'logs' ? <SavedLogsScreen nativeEnabled={nativeRuntime} activeLogPath={activeLogPath} onRequestConnection={openConnectionDialog} onReconnectWithSettings={openReconnectSetup} onOpenInVisualize={(log) => { setVisualizeCapturePath(log.path); navigate('visualize'); }} />
               : page === 'mobile' ? <MobileShareScreen nativeEnabled={nativeRuntime} sessions={sessions.map<MobileShareSession>((session) => ({ id: session.id, sessionName: session.sessionName, port: session.port, native: session.native, connectionState: session.connectionState }))} selectedSessionId={selectedSessionId} onSelectSession={setSelectedSessionId} />

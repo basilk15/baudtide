@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,16 +8,7 @@ import { fileURLToPath } from 'node:url';
 const scriptsDirectory = path.dirname(fileURLToPath(import.meta.url));
 const projectRoot = path.resolve(scriptsDirectory, '../..');
 const viteBin = path.join(projectRoot, 'node_modules', 'vite', 'bin', 'vite.js');
-const electronPackageDirectory = path.join(projectRoot, 'node_modules', 'electron');
-const electronPackage = JSON.parse(fs.readFileSync(
-  path.join(electronPackageDirectory, 'package.json'),
-  'utf8',
-));
-const electronExecutable = path.join(
-  electronPackageDirectory,
-  'dist',
-  fs.readFileSync(path.join(electronPackageDirectory, 'path.txt'), 'utf8').trim(),
-);
+const require = createRequire(import.meta.url);
 const nativeManifest = path.join(projectRoot, 'src-native', 'Cargo.toml');
 const developmentUrl = 'http://127.0.0.1:1420';
 const developmentRestartExitCode = 86;
@@ -51,7 +43,8 @@ function sandboxCompatibleElectronExecutable(executable) {
   }
 
   const sourceStats = fs.statSync(executable);
-  const safeVersion = String(electronPackage.version).replaceAll(/[^a-zA-Z0-9._-]/g, '-');
+  const { version } = require('electron/package.json');
+  const safeVersion = String(version).replaceAll(/[^a-zA-Z0-9._-]/g, '-');
   const launcherDirectory = path.join(
     cacheRoot,
     'baudtide-electron-launcher',
@@ -152,6 +145,8 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 }
 
 try {
+  // The package can fetch its binary on first use after a fresh npm install.
+  const electronLaunchExecutable = sandboxCompatibleElectronExecutable(require('electron'));
   await waitForExit(run(process.execPath, [path.join(scriptsDirectory, '..', 'build-watch-runtime.mjs')]), 'Watch runtime build');
   if (!skipNativeBuild) {
     const cargo = run('cargo', ['build', '--manifest-path', nativeManifest, '--locked']);
@@ -161,7 +156,6 @@ try {
   const vite = run(process.execPath, [viteBin, '--host', '127.0.0.1']);
   await waitForVite(vite);
 
-  const electronLaunchExecutable = sandboxCompatibleElectronExecutable(electronExecutable);
   while (true) {
     const electron = run(electronLaunchExecutable, [projectRoot, ...electronArguments], {
       env: {

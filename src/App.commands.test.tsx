@@ -25,11 +25,13 @@ let rejectDisconnect: (error: Error) => void;
 let resolveDisconnect: () => void;
 let visibility: DocumentVisibilityState;
 const identity = 'serial:%2Fdev%2FttyUSB0:115200:8:none:one:none';
+const originalScrollTo = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo');
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
+  Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
   visibility = 'visible';
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
   localStorage.clear();
@@ -52,6 +54,8 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  if (originalScrollTo) Object.defineProperty(HTMLElement.prototype, 'scrollTo', originalScrollTo);
+  else Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo');
   host.remove(); localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers();
 });
 
@@ -64,6 +68,121 @@ function button(text: string) {
 function emitStatus(event: Record<string, unknown>) {
   desktop.listeners.get('serial-status')?.forEach((callback) => callback(event));
 }
+
+it('opens connection setup with N after startup recovers an empty bench', async () => {
+  const invoke = desktop.invoke.getMockImplementation()!;
+  desktop.invoke.mockImplementation((command, args) => command === 'list_active_sessions' ? Promise.resolve([]) : invoke(command, args));
+  await act(async () => root.render(<App />));
+  await act(async () => vi.advanceTimersByTimeAsync(140));
+  await act(async () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true })));
+  expect(host.querySelector('.sd-connection-dialog')).not.toBeNull();
+});
+
+it('returns to the active terminal from Saved logs when finding output', async () => {
+  await act(async () => root.render(<App />));
+  await act(async () => vi.advanceTimersByTimeAsync(140));
+  await act(async () => button('Saved logs').click());
+  const workspace = host.querySelector('.sd-sessions-workspace')!.parentElement!;
+  expect(workspace.hidden).toBe(true);
+  await act(async () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true })));
+  await act(async () => vi.advanceTimersByTimeAsync(32));
+  expect(workspace.hidden).toBe(false);
+  expect(document.activeElement?.getAttribute('placeholder')).toBe('Find ERROR, sensor name, or any text');
+});
+
+function recoverTerminals() {
+  const invoke = desktop.invoke.getMockImplementation()!;
+  desktop.invoke.mockImplementation(async (command, args) => {
+    const result = await invoke(command, args);
+    if (command !== 'list_active_sessions') return result;
+    return ['Primary', 'Secondary', 'Spare'].map((sessionName, index) => ({
+      ...result[0], sessionName, port: `/dev/ttyUSB${index}`, id: `native-${index + 1}`, logPath: `/logs/${index}.log`,
+    }));
+  });
+}
+
+it('keeps a new tab selection when a background tab finishes closing', async () => {
+  recoverTerminals();
+  await act(async () => root.render(<App />));
+  await act(async () => vi.advanceTimersByTimeAsync(140));
+  const selected = () => host.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
+  expect(selected()).toContain('Primary');
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close Secondary"]')!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('#tab-recovered-native-3')!.click());
+  await act(async () => resolveDisconnect());
+  expect(host.querySelector('[aria-label="Close Secondary"]')).toBeNull();
+  expect(selected()).toContain('Spare');
+});
+
+it('selects a surviving tab after simultaneous closes', async () => {
+  recoverTerminals();
+  await act(async () => root.render(<App />));
+  await act(async () => vi.advanceTimersByTimeAsync(140));
+  await act(async () => {
+    host.querySelector<HTMLButtonElement>('[aria-label="Close Primary"]')!.click();
+    host.querySelector<HTMLButtonElement>('[aria-label="Close Secondary"]')!.click();
+  });
+  await act(async () => resolveDisconnect());
+  expect(host.querySelectorAll('[role="tab"]')).toHaveLength(1);
+  expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain('Spare');
+});
+
+async function changeDraftBaudRate() {
+  await act(async () => root.render(<App />));
+  await act(async () => vi.advanceTimersByTimeAsync(140));
+  await act(async () => button('Preferences').click());
+  const chooser = host.querySelector<HTMLButtonElement>('[aria-label="Default baud rate"]')!;
+  await act(async () => chooser.click());
+  await act(async () => button('9,600 baud').click());
+  return chooser;
+}
+
+it('preserves unsaved serial settings when changing the theme from the header', async () => {
+  const invoke = desktop.invoke.getMockImplementation()!;
+  desktop.invoke.mockImplementation((command, args) => command === 'save_preferences'
+    ? Promise.resolve(args.settings) : invoke(command, args));
+  const baud = await changeDraftBaudRate();
+  expect(baud.textContent).toBe('9,600 baud');
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Light theme"]')!.click());
+  expect(host.querySelector('.theme-light')).not.toBeNull();
+  expect(baud.textContent).toBe('9,600 baud');
+});
+
+it('applies a quick theme save to the latest committed preferences', async () => {
+  const invoke = desktop.invoke.getMockImplementation()!;
+  const writes: Array<ReturnType<typeof defaultPreferences>> = [];
+  let finish!: () => void;
+  const save = new Promise<void>(resolve => { finish = resolve; });
+  desktop.invoke.mockImplementation(async (command, args) => {
+    if (command !== 'save_preferences') return invoke(command, args);
+    writes.push(args.settings);
+    if (writes.length === 1) await save;
+    return args.settings;
+  });
+  await changeDraftBaudRate();
+  await act(async () => button('Save preferences').click());
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Sage theme"]')!.click());
+  await act(async () => finish());
+  expect(writes.map(({ serial, appearance }) => [serial.baudRate, appearance.theme])).toEqual([[9600, 'dark'], [9600, 'sage']]);
+});
+
+it('keeps the chosen header theme when a form save queues behind it', async () => {
+  const invoke = desktop.invoke.getMockImplementation()!;
+  const writes: Array<ReturnType<typeof defaultPreferences>> = [];
+  let finish!: () => void;
+  const save = new Promise<void>(resolve => { finish = resolve; });
+  desktop.invoke.mockImplementation(async (command, args) => {
+    if (command !== 'save_preferences') return invoke(command, args);
+    writes.push(args.settings);
+    if (writes.length === 1) await save;
+    return args.settings;
+  });
+  await changeDraftBaudRate();
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Light theme"]')!.click());
+  await act(async () => button('Save preferences').click());
+  await act(async () => finish());
+  expect(writes.map(({ serial, appearance }) => [serial.baudRate, appearance.theme])).toEqual([[115200, 'light'], [9600, 'light']]);
+});
 
 it('stops a delayed command sequence immediately when its tab closes while native disconnect is pending', async () => {
   saveCommandSequences(identity, [{ id: 'test', name: 'Procedure', steps: [

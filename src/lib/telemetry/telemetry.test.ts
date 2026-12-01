@@ -164,6 +164,24 @@ describe('TelemetryLineParser', () => {
     expect(tsv[0].format).toBe('tsv');
     expect(tsv[0].values).toEqual({ time: { value: 3 }, pressure: { value: 1013.2, unit: 'hPa' } });
   });
+
+  it.each([['csv', ','], ['tsv', '\t']])('keeps scientific-notation readings under their %s channel names', (format, delimiter) => {
+    const parser = new TelemetryLineParser();
+    const rows = [
+      ['ADC1 [V]', 'e3 (A)', '3.3V'],
+      ['1e-3', '+2E-3', '-3.2e+1'],
+      ['0.004', '0.005', '-12'],
+      ['"5E-3"', '6e-3', '-1e1'],
+    ];
+    const readings = rows.flatMap((cells, index) => parser.pushLine(cells.join(delimiter), metadata(index + 1)));
+
+    expect(readings.map((record) => record.format)).toEqual([format, format, format]);
+    expect(readings.map((record) => record.values)).toEqual([
+      { ADC1: { value: 0.001, unit: 'V' }, e3: { value: 0.002, unit: 'A' }, '3.3V': { value: -32 } },
+      { ADC1: { value: 0.004, unit: 'V' }, e3: { value: 0.005, unit: 'A' }, '3.3V': { value: -12 } },
+      { ADC1: { value: 0.005, unit: 'V' }, e3: { value: 0.006, unit: 'A' }, '3.3V': { value: -10 } },
+    ]);
+  });
 });
 
 describe('TelemetrySessionStore', () => {

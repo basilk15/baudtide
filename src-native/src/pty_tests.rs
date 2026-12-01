@@ -21,9 +21,11 @@ use serialport::{DataBits, FlowControl, Parity, SerialPort, StopBits};
 use uuid::Uuid;
 
 use super::{
-    activate_serial_event_delivery, buffer_serial_event, run_serial_capture_loop,
-    write_serial_bytes, write_serial_bytes_authorized, CaptureQuota, SerialEventDelivery,
-    SerialSettings, SessionInfo, SERIAL_WRITE_BYTE_LIMIT,
+    activate_serial_event_delivery, buffer_serial_event, disconnect_serial_session,
+    open_serial_port, run_serial_capture_loop, send_serial_bytes, shutdown_sidecar,
+    start_serial_session, write_serial_bytes, write_serial_bytes_authorized, AppHandle,
+    CaptureQuota, SerialEventDelivery, SerialSettings, SerialState, SessionInfo,
+    StartSessionRequest, SERIAL_WRITE_BYTE_LIMIT,
 };
 
 struct PtyPair {
@@ -89,7 +91,7 @@ impl PtyPair {
     }
 }
 
-fn open_serial(pty: &PtyPair, timeout: Duration) -> Box<dyn SerialPort> {
+fn serial_builder(pty: &PtyPair, timeout: Duration) -> serialport::SerialPortBuilder {
     serialport::new(&pty.slave_path, 57_600)
         .timeout(timeout)
         // PTYs implement a terminal stream, not an electrical UART, so Linux
@@ -98,6 +100,10 @@ fn open_serial(pty: &PtyPair, timeout: Duration) -> Box<dyn SerialPort> {
         .parity(Parity::None)
         .stop_bits(StopBits::One)
         .flow_control(FlowControl::None)
+}
+
+fn open_serial(pty: &PtyPair, timeout: Duration) -> Box<dyn SerialPort> {
+    serial_builder(pty, timeout)
         .open()
         .expect("serialport should open and configure a PTY")
 }
@@ -335,7 +341,9 @@ fn pty_serial_port_preserves_binary_bytes_in_both_directions() {
 #[test]
 fn baudtide_writer_preserves_exact_bytes_and_enforces_limit() {
     let mut pty = PtyPair::new();
-    let writer = Mutex::new(Some(open_serial(&pty, Duration::from_millis(150))));
+    let writer = Mutex::new(Some(
+        open_serial_port(serial_builder(&pty, Duration::from_millis(150))).unwrap(),
+    ));
     let stopped = AtomicBool::new(false);
     let payload = [0x00, 0xff, 0x80, b'\r', b'\n', 0x7f];
 
@@ -347,6 +355,18 @@ fn baudtide_writer_preserves_exact_bytes_and_enforces_limit() {
     read_exact_with_deadline(&mut pty.master, &mut received, Duration::from_secs(1));
     assert_eq!(received, payload);
 
+    let payload: Vec<u8> = (0..SERIAL_WRITE_BYTE_LIMIT)
+        .map(|index| (index % 251) as u8)
+        .collect();
+    thread::scope(|scope| {
+        let sending =
+            scope.spawn(|| write_serial_bytes(&writer, &stopped, &pty.slave_path, &payload));
+        let mut received = vec![0; payload.len()];
+        read_exact_with_deadline(&mut pty.master, &mut received, Duration::from_secs(2));
+        assert_eq!(sending.join().unwrap().unwrap(), payload.len());
+        assert_eq!(received, payload);
+    });
+
     let oversized = vec![0_u8; SERIAL_WRITE_BYTE_LIMIT + 1];
     let error = write_serial_bytes(&writer, &stopped, &pty.slave_path, &oversized).unwrap_err();
     assert_eq!(
@@ -356,9 +376,90 @@ fn baudtide_writer_preserves_exact_bytes_and_enforces_limit() {
 }
 
 #[test]
+fn pty_pending_send_releases_disconnect_and_shutdown() {
+    for quit in [false, true] {
+        let mut pty = PtyPair::new();
+        let root = std::env::temp_dir().join(format!("baudtide-pending-send-{}", Uuid::new_v4()));
+        let app = AppHandle::new(root.clone());
+        let state = Arc::new(SerialState::default());
+        let session = start_serial_session(
+            app.clone(),
+            &state,
+            StartSessionRequest {
+                port: pty.slave_path.clone(),
+                baud_rate: 115_200,
+                session_name: "Pending send".into(),
+                settings: SerialSettings::default(),
+                device_identity: None,
+                automatic_reconnect: false,
+                reviewed_port: false,
+            },
+        )
+        .unwrap();
+        let capture_path = PathBuf::from(&session.log_path);
+        let incoming = b"saved sample\n";
+        pty.master.write_all(incoming).unwrap();
+        wait_until(Duration::from_secs(1), || {
+            std::fs::read(&capture_path).is_ok_and(|bytes| bytes == incoming)
+        });
+
+        let (sent_tx, sent_rx) = mpsc::channel();
+        let sending_state = Arc::clone(&state);
+        let sending_id = session.id.clone();
+        let sender = thread::spawn(move || {
+            let result = send_serial_bytes(
+                &sending_state,
+                sending_id,
+                vec![b'A'; SERIAL_WRITE_BYTE_LIMIT],
+            );
+            sent_tx.send(result).unwrap();
+        });
+        // The device consumes a single byte to confirm the sender has started,
+        // then stops draining while the desktop closes the session.
+        let mut first = [0];
+        read_exact_with_deadline(&mut pty.master, &mut first, Duration::from_secs(1));
+        assert_eq!(first, [b'A']);
+
+        let (finished_tx, finished_rx) = mpsc::channel();
+        let closing_state = Arc::clone(&state);
+        let closing_app = app.clone();
+        let closer = thread::spawn(move || {
+            let result = if quit {
+                shutdown_sidecar(&closing_app, &closing_state, vec![sender]);
+                Ok(())
+            } else {
+                let result =
+                    disconnect_serial_session(closing_app, &closing_state, session.id).map(|_| ());
+                sender.join().unwrap();
+                result
+            };
+            finished_tx.send(result).unwrap();
+        });
+        let result = finished_rx.recv_timeout(Duration::from_secs(1));
+        // Release the PTY even if the deadlines above detected a stuck send.
+        drop(pty.master);
+        let send_result = sent_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        closer.join().unwrap();
+        let captured = std::fs::read(capture_path).unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+
+        result
+            .expect("session shutdown waited for the device to read")
+            .unwrap();
+        assert_eq!(
+            send_result.unwrap_err(),
+            "This serial session is no longer active."
+        );
+        assert_eq!(captured, incoming);
+    }
+}
+
+#[test]
 fn mobile_writer_defaults_to_denied_and_reports_session_errors() {
     let mut pty = PtyPair::new();
-    let writer = Mutex::new(Some(open_serial(&pty, Duration::from_millis(150))));
+    let writer = Mutex::new(Some(
+        open_serial_port(serial_builder(&pty, Duration::from_millis(150))).unwrap(),
+    ));
     let stopped = AtomicBool::new(false);
     let control_enabled = AtomicBool::new(false);
     let denied = write_serial_bytes_authorized(&writer, &stopped, &pty.slave_path, b"PING", || {
@@ -379,6 +480,20 @@ fn mobile_writer_defaults_to_denied_and_reports_session_errors() {
     let mut received = [0_u8; 3];
     read_exact_with_deadline(&mut pty.master, &mut received, Duration::from_secs(1));
     assert_eq!(received, payload);
+
+    let pending = vec![b'Q'; SERIAL_WRITE_BYTE_LIMIT];
+    thread::scope(|scope| {
+        let sending = scope.spawn(|| {
+            write_serial_bytes_authorized(&writer, &stopped, &pty.slave_path, &pending, || {
+                control_enabled.load(Ordering::Acquire)
+            })
+        });
+        let mut first = [0];
+        read_exact_with_deadline(&mut pty.master, &mut first, Duration::from_secs(1));
+        assert_eq!(first, [b'Q']);
+        control_enabled.store(false, Ordering::Release);
+        assert_eq!(sending.join().unwrap().unwrap_err(), denied);
+    });
 
     stopped.store(true, Ordering::Release);
     let inactive =

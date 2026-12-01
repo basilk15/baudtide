@@ -1,7 +1,7 @@
 #![allow(clippy::items_after_test_module)]
 
 use std::{
-    collections::{hash_map::DefaultHasher, BTreeMap, HashMap, HashSet},
+    collections::{hash_map::DefaultHasher, BTreeMap, BTreeSet, HashMap, HashSet},
     fs::{create_dir_all, read_dir, File, OpenOptions},
     hash::{Hash, Hasher},
     io::{self, BufReader, BufWriter, Read, Write},
@@ -23,6 +23,8 @@ use serialport::{DataBits, FlowControl, Parity, SerialPort, SerialPortType, Stop
 use uuid::Uuid;
 
 use std::io::BufRead;
+#[cfg(target_os = "linux")]
+use std::os::fd::{AsRawFd, RawFd};
 
 type State<'a, T> = &'a T;
 
@@ -103,6 +105,12 @@ const SEARCH_ID_BYTE_LIMIT: usize = 128;
 const SEARCH_CANCELLED_MESSAGE: &str = "Saved-log search was cancelled.";
 const SEARCH_SOURCE_STABILITY_ATTEMPTS: usize = 2;
 const SERIAL_WRITE_BYTE_LIMIT: usize = 64 * 1024;
+#[cfg(target_os = "linux")]
+const SERIAL_OUTPUT_CHUNK_BYTES: usize = 4 * 1024;
+#[cfg(target_os = "linux")]
+const SERIAL_OUTPUT_POLL_INTERVAL: Duration = Duration::from_millis(10);
+#[cfg(target_os = "linux")]
+const SERIAL_OUTPUT_STALL_MARGIN: Duration = Duration::from_secs(1);
 const SESSION_NAME_BYTE_LIMIT: usize = 120;
 const PORT_PATH_BYTE_LIMIT: usize = 256;
 const MOBILE_SHARE_REQUEST_BYTE_LIMIT: usize = 16 * 1024;
@@ -132,7 +140,11 @@ const MOBILE_SHARE_WRITE_RATE_BYTE_LIMIT: usize = 16 * 1024;
 const MOBILE_SHARE_WRITE_RATE_WINDOW: Duration = Duration::from_secs(1);
 
 type CommandResult<T> = Result<T, String>;
-type SerialWriter = Arc<Mutex<Option<Box<dyn SerialPort>>>>;
+#[cfg(target_os = "linux")]
+type SerialWritePort = serialport::TTYPort;
+#[cfg(not(target_os = "linux"))]
+type SerialWritePort = Box<dyn SerialPort>;
+type SerialWriter = Arc<Mutex<Option<SerialWritePort>>>;
 type SavedLogContentSearch = (u32, Vec<SavedLogSearchMatch>, u64, bool);
 
 #[derive(Clone)]
@@ -177,6 +189,15 @@ struct ApplicationSettings {
     serial: SerialPreferenceSettings,
     storage: StoragePreferenceSettings,
     appearance: AppearancePreferenceSettings,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", default)]
+struct StoredApplicationSettings {
+    #[serde(flatten)]
+    preferences: ApplicationSettings,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    approved_log_directories: Vec<PathBuf>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -1108,10 +1129,11 @@ fn save_preferences(
     // An import reserves a specific destination. Reject folder changes until
     // it completes, rather than publishing into a no-longer-readable root.
     let _import_guard = state.bundle_import_lock.try_lock().map_err(|_| {
-        "Wait for the capture bundle import to finish before changing preferences.".to_string()
+        "Wait for the capture file operation to finish before changing preferences.".to_string()
     })?;
+    let previous = load_stored_application_settings(&app)?;
     let changing_folder =
-        load_application_settings(&app)?.storage.log_directory != settings.storage.log_directory;
+        previous.preferences.storage.log_directory != settings.storage.log_directory;
     if changing_folder
         && !state
             .bundle_import_reservations
@@ -1123,10 +1145,44 @@ fn save_preferences(
             "Wait for the capture bundle import to finish before changing the log folder.".into(),
         );
     }
-    save_application_settings(&app, &settings)?;
-    state.capture_quota.lock().map_err(lock_error)?.limit_bytes =
-        settings.storage.storage_limit_bytes;
-    Ok(settings)
+    // Preserve the prior v1 selection on the first save after an upgrade.
+    // Only the backend's saved settings and the checked selection contribute.
+    let mut approved_log_directories = previous.approved_log_directories.clone();
+    for directory in [
+        &previous.preferences.storage.log_directory,
+        &settings.storage.log_directory,
+    ] {
+        if !directory.is_empty() {
+            let directory = PathBuf::from(directory);
+            if !approved_log_directories.contains(&directory) {
+                approved_log_directories.push(directory);
+            }
+        }
+    }
+    let next = StoredApplicationSettings {
+        preferences: settings,
+        approved_log_directories,
+    };
+    // Keep session startup and deletion out of the scan. Charge only the
+    // newly discovered files so buffered capture bytes stay accounted for.
+    let sessions = state.sessions.lock().map_err(lock_error)?;
+    let added_bytes = if changing_folder
+        && (!sessions.is_empty()
+            || !state
+                .closing_log_paths
+                .lock()
+                .map_err(lock_error)?
+                .is_empty())
+    {
+        newly_managed_capture_usage(&app, &previous, &next)?
+    } else {
+        0
+    };
+    let mut quota = state.capture_quota.lock().map_err(lock_error)?;
+    save_stored_application_settings(&app, &next)?;
+    quota.used_bytes = quota.used_bytes.saturating_add(added_bytes);
+    quota.limit_bytes = next.preferences.storage.storage_limit_bytes;
+    Ok(next.preferences)
 }
 
 fn validate_preference_log_directory(directory: &str) -> CommandResult<()> {
@@ -1510,7 +1566,7 @@ fn release_capture_quota(quota: &mut CaptureQuota, deleted_bytes: u64) {
 }
 
 /// Move a completed sibling into place without replacing an existing file.
-fn publish_new_bundle_file(source: &Path, destination: &Path) -> io::Result<()> {
+fn publish_new_file(source: &Path, destination: &Path) -> io::Result<()> {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::ffi::OsStrExt;
@@ -1878,8 +1934,7 @@ fn publish_capture_bundle(
             .write_all(&serde_json::to_vec(&recovery_value).map_err(|error| error.to_string())?)
             .and_then(|()| pending.sync_all())
             .map_err(|error| error.to_string())?;
-        publish_new_bundle_file(&recovery_temporary, &recovery)
-            .map_err(|error| error.to_string())?;
+        publish_new_file(&recovery_temporary, &recovery).map_err(|error| error.to_string())?;
         wrote_recovery = true;
         // Publish and convert the reservation under the same lock order used by
         // session startup. A scan cannot count both the file and its reservation.
@@ -1893,11 +1948,11 @@ fn publish_capture_bundle(
             return Err("The import reservation expired. Retry the import.".into());
         }
         if timing_bytes > 0 {
-            publish_new_bundle_file(&temporary_timing, &final_timing)
+            publish_new_file(&temporary_timing, &final_timing)
                 .map_err(|error| format!("Could not publish timing: {error}"))?;
             published_timing = true;
         }
-        publish_new_bundle_file(&temporary, &final_path)
+        publish_new_file(&temporary, &final_path)
             .map_err(|error| format!("Could not publish capture: {error}"))?;
         quota.bundle_reserved_bytes = quota.bundle_reserved_bytes.saturating_sub(size);
         reservations.remove(&reservation);
@@ -1922,6 +1977,7 @@ fn publish_capture_bundle(
 
 fn save_saved_log_sidecar(
     app: AppHandle,
+    state: State<'_, SerialState>,
     source_path: String,
     destination_path: String,
 ) -> CommandResult<Option<String>> {
@@ -1953,6 +2009,24 @@ fn save_saved_log_sidecar(
     if destination == source {
         return Err("Choose a different location for the saved copy.".into());
     }
+    // Also protect case variations on case-insensitive capture volumes.
+    let destination_name = file_name.to_string_lossy().to_ascii_lowercase();
+    let capture_file_name =
+        destination_name.ends_with(".log") || destination_name.ends_with(".log.timing");
+    let validate_destination = || -> CommandResult<()> {
+        if capture_file_name
+            && saved_log_directories(&app)?
+                .iter()
+                .any(|root| destination.starts_with(root))
+        {
+            return Err(
+                "Choose a location outside BaudTide's managed capture folders for this copy."
+                    .into(),
+            );
+        }
+        Ok(())
+    };
+    validate_destination()?;
     match std::fs::symlink_metadata(&destination) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             return Err("The export destination cannot be a symbolic link.".into());
@@ -1964,7 +2038,22 @@ fn save_saved_log_sidecar(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(format!("Could not inspect the export destination: {error}")),
     }
-    copy_saved_log_atomically(&source, &destination)?;
+    copy_saved_log_atomically(&source, &destination, |temporary, destination| {
+        // The folder can be approved while the copy is in progress. Recheck
+        // under the same lock as preference saves, and keep it through rename.
+        let _selection_guard = if capture_file_name {
+            Some(
+                state
+                    .bundle_import_lock
+                    .lock()
+                    .map_err(|error| io::Error::other(lock_error(error)))?,
+            )
+        } else {
+            None
+        };
+        validate_destination().map_err(io::Error::other)?;
+        replace_saved_log_destination(temporary, destination)
+    })?;
     Ok(Some(destination.display().to_string()))
 }
 
@@ -1984,7 +2073,11 @@ impl Drop for PendingSavedLogExport {
     }
 }
 
-fn copy_saved_log_atomically(source: &Path, destination: &Path) -> CommandResult<()> {
+fn copy_saved_log_atomically(
+    source: &Path,
+    destination: &Path,
+    publish: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> CommandResult<()> {
     let parent = destination
         .parent()
         .ok_or_else(|| "Could not find the export destination folder.".to_string())?;
@@ -2018,7 +2111,7 @@ fn copy_saved_log_atomically(source: &Path, destination: &Path) -> CommandResult
         .map_err(|error| format!("Could not finish the saved-log copy: {error}"))?;
     drop(temporary_file);
 
-    replace_saved_log_destination(&temporary_path, destination)
+    publish(&temporary_path, destination)
         .map_err(|error| format!("Could not publish the saved-log copy: {error}"))?;
     pending.published = true;
 
@@ -4160,6 +4253,7 @@ const MOBILE_SHARE_PAGE: &str = r###"<!doctype html>
     let filter='all';
     let query='';
     let entries=[];
+    let renderedLog={visible:[],retainedCount:0};
     let retainedBytes=0;
     let lastSequence=0;
     let renderPending=false;
@@ -4221,8 +4315,8 @@ const MOBILE_SHARE_PAGE: &str = r###"<!doctype html>
       if(filter==='wifi'&&!WIFI_PATTERN.test(entry.text)) return false;
       return true;
     }
-    function visibleEntries(){return entries.filter(matches)}
-    function excerptText(visible=visibleEntries()){
+    function excerptText(){
+      const {visible,retainedCount}=renderedLog;
       if(!visible.length) return {visible,text:''};
       const filters=[];
       if(filter!=='all') filters.push(filter==='wifi'?'Wi-Fi':'Errors');
@@ -4233,13 +4327,14 @@ const MOBILE_SHARE_PAGE: &str = r###"<!doctype html>
         'BaudTide · visible serial log excerpt',
         `Generated: ${generated}`,
         `View: ${context}`,
-        `Events: ${visible.length} of ${entries.length} retained`,
+        `Events: ${visible.length} of ${retainedCount} retained`,
         ''
       ];
       visible.forEach(entry=>lines.push(`[${timestamp(entry.timestamp)}] ${entry.text}`));
       return {visible,text:lines.join('\n')};
     }
-    function exportJson(visible){
+    function exportJson(){
+      const {visible,retainedCount}=renderedLog;
       return JSON.stringify({
         format:'baudtide.mobile-visible-log',
         schemaVersion:1,
@@ -4248,7 +4343,7 @@ const MOBILE_SHARE_PAGE: &str = r###"<!doctype html>
           filter,
           search:query.trim()||null,
           visibleEventCount:visible.length,
-          retainedEventCount:entries.length
+          retainedEventCount:retainedCount
         },
         events:visible.map(entry=>({
           sequence:entry.sequence,
@@ -4259,9 +4354,9 @@ const MOBILE_SHARE_PAGE: &str = r###"<!doctype html>
       },null,2);
     }
     function selectedExport(){
-      const visible=visibleEntries();
+      const {visible}=renderedLog;
       const format=exportFormat.value==='json'?'json':'txt';
-      return {visible,format,text:format==='json'?exportJson(visible):excerptText(visible).text};
+      return {visible,format,text:format==='json'?exportJson():excerptText().text};
     }
     function setExcerptStatus(message){excerptStatus.textContent=message||''}
     async function copyExcerpt(text){
@@ -4364,7 +4459,8 @@ const MOBILE_SHARE_PAGE: &str = r###"<!doctype html>
     }
     function render(){
       renderPending=false;
-      const visible=visibleEntries();
+      const visible=entries.filter(matches);
+      renderedLog={visible,retainedCount:entries.length};
       log.replaceChildren();
       if(!visible.length){
         const empty=document.createElement('div');
@@ -4680,10 +4776,13 @@ fn start_serial_session(
             .find(|port| device_identity::same_port(&port.path, &request.port))
             .and_then(|port| port.device_identity)
     });
-    let configured_limit = load_application_settings(&app)?.storage.storage_limit_bytes;
     // Keep this lock through insertion. A reader can fail immediately after it starts;
     // holding the lock makes its failure cleanup wait until its own entry exists.
     let mut sessions = state.sessions.lock().map_err(lock_error)?;
+    let configured_limit = load_application_settings(&app)?.storage.storage_limit_bytes;
+    if state.shutting_down.load(Ordering::Acquire) {
+        return Err("BaudTide is shutting down.".into());
+    }
     let current_library_bytes = capture_library_usage(&app)?;
     {
         let mut quota = state.capture_quota.lock().map_err(lock_error)?;
@@ -4712,13 +4811,13 @@ fn start_serial_session(
     // Prove the physical port can be opened before creating any capture or
     // sidecar. Automatic reconnect may make many failed attempts while a cable
     // is unplugged; those attempts must not pollute the saved-log library.
-    let port = serialport::new(&request.port, request.baud_rate)
+    let builder = serialport::new(&request.port, request.baud_rate)
         .timeout(READ_TIMEOUT)
         .data_bits(configured_data_bits)
         .parity(request.settings.parity.clone().into())
         .stop_bits(request.settings.stop_bits.clone().into())
-        .flow_control(request.settings.flow_control.clone().into())
-        .open()
+        .flow_control(request.settings.flow_control.clone().into());
+    let port = open_serial_port(builder)
         .map_err(|error| format!("Could not open {}: {error}", request.port))?;
 
     let reader = match port.try_clone() {
@@ -4836,6 +4935,25 @@ fn start_serial_session(
     Ok(info)
 }
 
+fn open_serial_port(builder: serialport::SerialPortBuilder) -> io::Result<SerialWritePort> {
+    #[cfg(target_os = "linux")]
+    {
+        let port = builder.open_native()?;
+        let fd = port.as_raw_fd();
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // A clone shares these flags. The reader still waits for input using
+        // serialport's configured read timeout and handles WouldBlock.
+        Ok(port)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        builder.open().map_err(io::Error::from)
+    }
+}
+
 fn send_serial_text(
     state: State<'_, SerialState>,
     session_id: String,
@@ -4863,8 +4981,8 @@ fn send_serial_bytes(
     write_serial_bytes(writer.as_ref(), stop.as_ref(), &port, &bytes)
 }
 
-fn write_serial_bytes<W: Write>(
-    writer: &Mutex<Option<W>>,
+fn write_serial_bytes(
+    writer: &Mutex<Option<SerialWritePort>>,
     stop: &AtomicBool,
     port: &str,
     bytes: &[u8],
@@ -4872,8 +4990,8 @@ fn write_serial_bytes<W: Write>(
     write_serial_bytes_authorized(writer, stop, port, bytes, || true)
 }
 
-fn write_serial_bytes_authorized<W: Write, F: Fn() -> bool>(
-    writer: &Mutex<Option<W>>,
+fn write_serial_bytes_authorized<F: Fn() -> bool>(
+    writer: &Mutex<Option<SerialWritePort>>,
     stop: &AtomicBool,
     port: &str,
     bytes: &[u8],
@@ -4885,15 +5003,22 @@ fn write_serial_bytes_authorized<W: Write, F: Fn() -> bool>(
         ));
     }
     let mut writer = writer.lock().map_err(lock_error)?;
-    if stop.load(Ordering::Acquire) {
-        return Err("This serial session is no longer active.".into());
-    }
-    if !is_authorized() {
-        return Err("Remote control is disabled on the desktop.".into());
-    }
+    let check_active = || {
+        if stop.load(Ordering::Acquire) {
+            return Err("This serial session is no longer active.".to_string());
+        }
+        if !is_authorized() {
+            return Err("Remote control is disabled on the desktop.".to_string());
+        }
+        Ok(())
+    };
+    check_active()?;
     let writer = writer
         .as_mut()
         .ok_or_else(|| "This serial session is no longer active.".to_string())?;
+    #[cfg(target_os = "linux")]
+    write_linux_serial_bytes(writer, port, bytes, check_active)?;
+    #[cfg(not(target_os = "linux"))]
     writer
         .write_all(bytes)
         .and_then(|()| writer.flush())
@@ -4901,8 +5026,118 @@ fn write_serial_bytes_authorized<W: Write, F: Fn() -> bool>(
     Ok(bytes.len())
 }
 
-fn close_serial_writer<W>(writer: &Mutex<Option<W>>) -> CommandResult<()> {
-    drop(writer.lock().map_err(lock_error)?.take());
+#[cfg(target_os = "linux")]
+fn write_linux_serial_bytes(
+    writer: &SerialWritePort,
+    port: &str,
+    bytes: &[u8],
+    check_active: impl Fn() -> CommandResult<()>,
+) -> CommandResult<()> {
+    let fd = writer.as_raw_fd();
+    let baud_rate = writer.baud_rate().unwrap_or(300).max(300);
+    // A frame has at most 12 bits. Allow a slow driver to report progress in
+    // bursts of up to 256 frames.
+    let frame_time = Duration::from_secs_f64(12.0 / f64::from(baud_rate));
+    let stall_timeout = SERIAL_OUTPUT_STALL_MARGIN + frame_time * 256;
+    let mut written = 0;
+    let mut last_progress = Instant::now();
+    while written < bytes.len() {
+        check_active()?;
+        let chunk = &bytes[written..(written + SERIAL_OUTPUT_CHUNK_BYTES).min(bytes.len())];
+        // This fd is nonblocking. The crate's POLLOUT precheck can keep
+        // waiting even after a slow device has room for part of this chunk.
+        let count = unsafe { libc::write(fd, chunk.as_ptr().cast(), chunk.len()) };
+        if count > 0 {
+            written += count as usize;
+            last_progress = Instant::now();
+            continue;
+        }
+        if count < 0 {
+            let error = io::Error::last_os_error();
+            if !matches!(
+                error.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+            ) {
+                return Err(format!("Could not write to {port}: {error}"));
+            }
+        }
+        if last_progress.elapsed() >= stall_timeout {
+            return Err(format!(
+                "Could not write to {port}: serial output timed out after queuing {written} of {} bytes.",
+                bytes.len()
+            ));
+        }
+        thread::sleep(SERIAL_OUTPUT_POLL_INTERVAL);
+    }
+
+    // Wait for queued bytes before completing the request so the caller can
+    // still sequence writes and delays around a completed transmission.
+    let mut previous = u32::MAX;
+    last_progress = Instant::now();
+    loop {
+        check_active()?;
+        let queued = writer
+            .bytes_to_write()
+            .map_err(|error| format!("Could not check serial output for {port}: {error}"))?;
+        if queued == 0 {
+            break;
+        }
+        if queued < previous {
+            last_progress = Instant::now();
+        } else if last_progress.elapsed() >= stall_timeout {
+            return Err(format!(
+                "Could not write to {port}: serial output did not drain."
+            ));
+        }
+        previous = queued;
+        thread::sleep(SERIAL_OUTPUT_POLL_INTERVAL);
+    }
+
+    // UART drivers that expose the line status can also report when the
+    // hardware FIFO has finished sending. PTYs and many USB devices only
+    // expose the operating system's transmit queue.
+    let transmitter_timeout = stall_timeout + frame_time * written as u32;
+    let waiting_for_transmitter = Instant::now();
+    loop {
+        check_active()?;
+        if linux_transmitter_is_empty(fd)
+            .map_err(|error| format!("Could not check the transmitter for {port}: {error}"))?
+        {
+            return Ok(());
+        }
+        if waiting_for_transmitter.elapsed() >= transmitter_timeout {
+            return Err(format!(
+                "Could not write to {port}: the serial transmitter did not drain."
+            ));
+        }
+        thread::sleep(SERIAL_OUTPUT_POLL_INTERVAL);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_transmitter_is_empty(fd: RawFd) -> io::Result<bool> {
+    const TRANSMITTER_EMPTY: libc::c_int = 1;
+    let mut status: libc::c_int = 0;
+    if unsafe { libc::ioctl(fd, libc::TIOCSERGETLSR, &mut status) } == 0 {
+        return Ok(status & TRANSMITTER_EMPTY != 0);
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::ENOTTY | libc::EINVAL | libc::EOPNOTSUPP) => Ok(true),
+        Some(libc::EINTR) => Ok(false),
+        _ => Err(error),
+    }
+}
+
+fn close_serial_writer(writer: &Mutex<Option<SerialWritePort>>) -> CommandResult<()> {
+    let port = writer.lock().map_err(lock_error)?.take();
+    #[cfg(target_os = "linux")]
+    if let Some(port) = &port {
+        // A canceled write can leave unsent bytes. Discard them before close
+        // so a stopped transmitter cannot keep a disconnected session open.
+        let _ = port.clear(serialport::ClearBuffer::Output);
+    }
+    drop(port);
     Ok(())
 }
 
@@ -5447,7 +5682,7 @@ mod tests {
         }
     }
 
-    fn test_active_session(id: &str) -> ActiveSession {
+    pub(super) fn test_active_session(id: &str) -> ActiveSession {
         ActiveSession {
             info: test_session_info(id),
             stop: Arc::new(AtomicBool::new(false)),
@@ -7048,10 +7283,11 @@ fn saved_log_directory_for_capture(app: &AppHandle) -> CommandResult<PathBuf> {
     if configured.is_empty() {
         return log_directory(app);
     }
-    let directory = PathBuf::from(configured)
+    let selected = PathBuf::from(configured);
+    let directory = selected
         .canonicalize()
         .map_err(|error| format!("Could not use the selected log folder: {error}"))?;
-    if directory.is_dir() {
+    if directory == selected && directory.is_dir() {
         Ok(directory)
     } else {
         Err(
@@ -7076,19 +7312,31 @@ fn settings_path(app: &AppHandle) -> CommandResult<PathBuf> {
 }
 
 fn load_application_settings(app: &AppHandle) -> CommandResult<ApplicationSettings> {
+    Ok(load_stored_application_settings(app)?.preferences)
+}
+
+fn load_stored_application_settings(app: &AppHandle) -> CommandResult<StoredApplicationSettings> {
     let path = settings_path(app)?;
     match std::fs::read(&path) {
-        Ok(contents) => Ok(serde_json::from_slice::<ApplicationSettings>(&contents)
-            .map(normalize_application_settings)
-            .unwrap_or_default()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(ApplicationSettings::default()),
+        Ok(contents) => {
+            let mut stored: StoredApplicationSettings =
+                serde_json::from_slice(&contents).unwrap_or_default();
+            if stored.preferences.version != SETTINGS_VERSION {
+                return Ok(StoredApplicationSettings::default());
+            }
+            stored.preferences = normalize_application_settings(stored.preferences);
+            Ok(stored)
+        }
         // Preferences must never prevent the serial workspace from starting. A damaged or
         // unreadable settings file safely falls back to the versioned defaults.
-        Err(_) => Ok(ApplicationSettings::default()),
+        Err(_) => Ok(StoredApplicationSettings::default()),
     }
 }
 
-fn save_application_settings(app: &AppHandle, settings: &ApplicationSettings) -> CommandResult<()> {
+fn save_stored_application_settings(
+    app: &AppHandle,
+    settings: &StoredApplicationSettings,
+) -> CommandResult<()> {
     let path = settings_path(app)?;
     let parent = path
         .parent()
@@ -7681,9 +7929,12 @@ fn collect_saved_logs(
             )
         })
         .collect();
+    let directories = saved_log_directories(app)?;
     let indexed_paths: BTreeMap<_, _> = index_records_by_path(read_log_index_records(app)?)
         .into_iter()
-        .filter(|(_, (path, _))| path.is_file())
+        .filter(|(key, (path, _))| {
+            path.is_file() && is_managed_raw_log_path(Path::new(key), &directories)
+        })
         .collect();
 
     let mut logs = Vec::new();
@@ -7696,11 +7947,11 @@ fn collect_saved_logs(
     }
     // Logs created before index support remain discoverable with intentionally
     // unavailable metadata rather than guessed port/baud values.
-    for directory in saved_log_directories(app)? {
+    for directory in &directories {
         if !directory.exists() {
             continue;
         }
-        for entry in read_dir(&directory)
+        for entry in read_dir(directory)
             .map_err(|error| format!("Could not read {}: {error}", directory.display()))?
         {
             let entry =
@@ -7712,7 +7963,9 @@ fn collect_saved_logs(
                 continue;
             }
             let key = path_key(&path);
-            if !indexed_paths.contains_key(&key) {
+            if !indexed_paths.contains_key(&key)
+                && is_managed_raw_log_path(Path::new(&key), &directories)
+            {
                 logs.push(saved_log_from_path(&path, None, active_sessions.get(&key))?);
             }
         }
@@ -7959,36 +8212,70 @@ fn find_all_bytes(haystack: &[u8], needle: &[u8]) -> Vec<usize> {
 }
 
 fn saved_log_directories(app: &AppHandle) -> CommandResult<Vec<PathBuf>> {
-    let current = log_directory(app)?;
-    let configured = load_application_settings(app)
-        .ok()
-        .map(|settings| settings.storage.log_directory)
-        .filter(|directory| !directory.is_empty())
-        .map(PathBuf::from);
+    saved_log_directories_for_settings(app, &load_stored_application_settings(app)?)
+}
+
+fn saved_log_directories_for_settings(
+    app: &AppHandle,
+    stored: &StoredApplicationSettings,
+) -> CommandResult<Vec<PathBuf>> {
+    let default = log_directory(app)?;
     let legacy = app.path().app_data_dir().ok().and_then(|directory| {
         directory
             .parent()
             .map(|parent| parent.join("com.basil.signaldeck").join("logs"))
     });
-    let mut directories = vec![current.clone()];
-    if let Some(directory) = configured.filter(|directory| directory != &current) {
-        directories.push(directory);
-    }
-    if let Some(directory) = legacy.filter(|directory| directory != &current) {
-        directories.push(directory);
-    }
-    Ok(directories)
+    let mut directories: BTreeSet<_> = [Some(default), legacy]
+        .into_iter()
+        .flatten()
+        .filter_map(|directory| directory.canonicalize().ok())
+        .filter(|directory| directory.is_dir())
+        .collect();
+    let configured = Path::new(&stored.preferences.storage.log_directory);
+    // A previously selected directory may be offline. A new symlink at that
+    // location does not authorize its target as a capture-library root.
+    directories.extend(
+        std::iter::once(configured)
+            .chain(stored.approved_log_directories.iter().map(PathBuf::as_path))
+            .filter(|directory| {
+                directory.is_absolute()
+                    && directory.is_dir()
+                    && directory
+                        .canonicalize()
+                        .is_ok_and(|path| path.as_path() == *directory)
+            })
+            .map(Path::to_path_buf),
+    );
+    Ok(directories.into_iter().collect())
 }
 
-/// Counts only raw captures in BaudTide-managed roots. Index records provide
-/// metadata, never authority to read or write arbitrary filesystem paths.
+/// Counts raw captures and receive timing in BaudTide-managed roots.
 fn capture_library_usage(app: &AppHandle) -> CommandResult<u64> {
-    let mut paths = std::collections::BTreeSet::new();
-    for directory in saved_log_directories(app)? {
+    capture_paths_usage(capture_library_paths(&saved_log_directories(app)?)?.iter())
+}
+
+fn newly_managed_capture_usage(
+    app: &AppHandle,
+    previous: &StoredApplicationSettings,
+    next: &StoredApplicationSettings,
+) -> CommandResult<u64> {
+    let previous_roots = saved_log_directories_for_settings(app, previous)?;
+    let next_roots = saved_log_directories_for_settings(app, next)?;
+    if previous_roots == next_roots {
+        return Ok(0);
+    }
+    let previous_paths = capture_library_paths(&previous_roots)?;
+    let next_paths = capture_library_paths(&next_roots)?;
+    capture_paths_usage(next_paths.difference(&previous_paths))
+}
+
+fn capture_library_paths(directories: &[PathBuf]) -> CommandResult<BTreeSet<PathBuf>> {
+    let mut paths = BTreeSet::new();
+    for directory in directories {
         if !directory.is_dir() {
             continue;
         }
-        for entry in read_dir(&directory)
+        for entry in read_dir(directory)
             .map_err(|error| format!("Could not read {}: {error}", directory.display()))?
         {
             let entry =
@@ -8000,11 +8287,18 @@ fn capture_library_usage(app: &AppHandle) -> CommandResult<u64> {
                         .file_name()
                         .is_some_and(|name| name.to_string_lossy().ends_with(".log.timing")))
             {
-                paths.insert(path_key(&path));
+                let resolved = path.canonicalize().unwrap_or(path);
+                if directories.iter().any(|root| resolved.starts_with(root)) {
+                    paths.insert(resolved);
+                }
             }
         }
     }
-    paths.into_iter().try_fold(0_u64, |total, path| {
+    Ok(paths)
+}
+
+fn capture_paths_usage<'a>(mut paths: impl Iterator<Item = &'a PathBuf>) -> CommandResult<u64> {
+    paths.try_fold(0_u64, |total, path| {
         let size = std::fs::metadata(path)
             .map_err(|error| format!("Could not inspect the capture library: {error}"))?
             .len();
@@ -8016,16 +8310,15 @@ fn resolve_saved_log_path(app: &AppHandle, path: &str) -> CommandResult<PathBuf>
     let path = PathBuf::from(path)
         .canonicalize()
         .map_err(|error| format!("Could not open the saved log: {error}"))?;
-    let roots: Vec<PathBuf> = saved_log_directories(app)?
-        .into_iter()
-        .filter_map(|directory| directory.canonicalize().ok())
-        .collect();
-    let is_legacy_library_log = roots.iter().any(|root| path.starts_with(root))
-        && path.extension().and_then(|extension| extension.to_str()) == Some("log");
-    if !is_legacy_library_log {
+    if !path.is_file() || !is_managed_raw_log_path(&path, &saved_log_directories(app)?) {
         return Err("That file is not in BaudTide's saved-log library.".into());
     }
     Ok(path)
+}
+
+fn is_managed_raw_log_path(path: &Path, roots: &[PathBuf]) -> bool {
+    path.extension().is_some_and(|extension| extension == "log")
+        && roots.iter().any(|root| path.starts_with(root))
 }
 
 fn log_name_from_path(path: &Path) -> String {
@@ -8312,6 +8605,7 @@ fn dispatch_sidecar_request(
         )),
         "save_saved_log" => serialize_command_result(save_saved_log_sidecar(
             app,
+            state,
             required_protocol_param(&params, "sourcePath")?,
             required_protocol_param(&params, "destinationPath")?,
         )),
@@ -8457,6 +8751,22 @@ fn cancel_active_saved_log_searches(state: &SerialState) {
     }
 }
 
+fn shutdown_sidecar(app: &AppHandle, state: &SerialState, workers: Vec<JoinHandle<()>>) {
+    state.shutting_down.store(true, Ordering::Release);
+    cancel_active_saved_log_searches(state);
+    // A request may still be waiting for serial output. Signal its session
+    // before joining request workers, so a slow device cannot pin shutdown.
+    if let Ok(sessions) = state.sessions.lock() {
+        for session in sessions.values() {
+            session.stop.store(true, Ordering::Release);
+        }
+    }
+    for worker in workers {
+        let _ = worker.join();
+    }
+    shutdown_serial_sessions(app, state);
+}
+
 fn parse_protocol_request(line: &str) -> CommandResult<ProtocolRequest> {
     let request: ProtocolRequest =
         serde_json::from_str(line).map_err(|error| format!("Invalid sidecar request: {error}"))?;
@@ -8538,12 +8848,7 @@ fn sidecar_main() -> CommandResult<()> {
         };
         if request.method == "shutdown" {
             no_protocol_params(&request.params)?;
-            state.shutting_down.store(true, Ordering::Release);
-            cancel_active_saved_log_searches(&state);
-            for worker in workers.drain(..) {
-                let _ = worker.join();
-            }
-            shutdown_serial_sessions(&app, &state);
+            shutdown_sidecar(&app, &state, workers);
             protocol_response(&app, request.id, Ok(serde_json::json!(true)))
                 .map_err(|error| format!("Could not write the shutdown response: {error}"))?;
             return Ok(());
@@ -8567,12 +8872,7 @@ fn sidecar_main() -> CommandResult<()> {
             }
         }));
     }
-    state.shutting_down.store(true, Ordering::Release);
-    cancel_active_saved_log_searches(&state);
-    for worker in workers {
-        let _ = worker.join();
-    }
-    shutdown_serial_sessions(&app, &state);
+    shutdown_sidecar(&app, &state, workers);
     Ok(())
 }
 
@@ -8586,6 +8886,195 @@ pub(crate) fn sidecar_entry() {
 #[cfg(test)]
 mod sidecar_protocol_tests {
     use super::*;
+
+    #[test]
+    fn former_capture_folder_remains_managed_after_changing_preferences() {
+        let root = temporary_export_directory("former-capture-folder")
+            .canonicalize()
+            .unwrap();
+        let app = AppHandle::new(root.clone());
+        let original = root.join("original");
+        let replacement = root.join("replacement");
+        std::fs::create_dir(&original).unwrap();
+        std::fs::create_dir(&replacement).unwrap();
+        std::fs::write(
+            settings_path(&app).unwrap(),
+            serde_json::json!({ "version": 1, "storage": { "logDirectory": original } })
+                .to_string(),
+        )
+        .unwrap();
+
+        let capture = original.join("board.log");
+        let source = capture.display().to_string();
+        std::fs::write(&capture, b"board\n").unwrap();
+        let mut timing = TimingWriter::create(&capture).unwrap();
+        timing.record(6, 1000).unwrap();
+        timing.flush(false).unwrap();
+        drop(timing);
+        let info = SessionInfo {
+            id: Uuid::new_v4().to_string(),
+            port: "/dev/ttyUSB0".into(),
+            baud_rate: 115_200,
+            session_name: "Board".into(),
+            log_path: source.clone(),
+            state: "connected",
+            settings: SerialSettings::default(),
+            device_identity: None,
+        };
+        write_log_index_record(&app, &LogIndexRecord::new(&info)).unwrap();
+        finalize_log_index_state(&app, &info.id, "disconnected").unwrap();
+
+        let state = SerialState::default();
+        let mut changed = ApplicationSettings::default();
+        changed.storage.log_directory = replacement.display().to_string();
+        save_preferences(app.clone(), &state, changed.clone()).unwrap();
+        changed.appearance.theme = "light".into();
+        save_preferences(app.clone(), &state, changed).unwrap();
+
+        let restarted = SerialState::default();
+        assert_eq!(saved_log_directory_for_capture(&app).unwrap(), replacement);
+        let logs = list_saved_logs(app.clone(), &restarted).unwrap();
+        assert_eq!(logs.len(), 1);
+        assert_eq!(logs[0].session_id.as_deref(), Some(info.id.as_str()));
+        assert_eq!(
+            read_saved_log(app.clone(), source.clone()).unwrap().text,
+            "board\n"
+        );
+        assert_eq!(capture_library_usage(&app).unwrap(), 30);
+        let lease = begin_capture_bundle_export(&app, &restarted, source.clone()).unwrap();
+        assert_eq!(lease["timingMode"], "recorded");
+        end_capture_bundle_export(&restarted, lease["id"].as_str().unwrap()).unwrap();
+        delete_saved_log(app, &restarted, source).unwrap();
+        assert!(!capture.exists());
+        assert!(!capture_timing::companion_path(&capture).exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn saved_copy_cannot_replace_a_managed_capture_or_its_timing() {
+        let root = temporary_export_directory("save-copy-managed");
+        let app = AppHandle::new(root.clone());
+        let state = SerialState::default();
+        let logs = root.join("logs");
+        let previous = root.join("previous");
+        std::fs::create_dir(&logs).unwrap();
+        std::fs::create_dir(&previous).unwrap();
+        let mut settings = ApplicationSettings::default();
+        settings.storage.log_directory = previous.display().to_string();
+        save_preferences(app.clone(), &state, settings).unwrap();
+        save_preferences(app.clone(), &state, ApplicationSettings::default()).unwrap();
+
+        let source = logs.join("source.log");
+        let target = previous.join("target.log");
+        let target_timing = capture_timing::companion_path(&target);
+        let external = root.join("export.log");
+        std::fs::write(&source, b"new copy\n").unwrap();
+        std::fs::write(&target, b"saved capture\n").unwrap();
+        std::fs::write(&external, b"old exported copy\n").unwrap();
+        let mut timing = TimingWriter::create(&target).unwrap();
+        timing.record(14, 1000).unwrap();
+        timing.flush(false).unwrap();
+        drop(timing);
+        let expected_timing = std::fs::read(&target_timing).unwrap();
+        let save_copy = |destination: &Path| {
+            save_saved_log_sidecar(
+                app.clone(),
+                &state,
+                source.display().to_string(),
+                destination.display().to_string(),
+            )
+        };
+
+        save_copy(&external).unwrap();
+        assert_eq!(std::fs::read(external).unwrap(), b"new copy\n");
+        for protected in [&target, &target_timing] {
+            assert!(
+                save_copy(protected).is_err(),
+                "replaced {}",
+                protected.display()
+            );
+        }
+        assert_eq!(std::fs::read(target).unwrap(), b"saved capture\n");
+        assert_eq!(std::fs::read(target_timing).unwrap(), expected_timing);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn managed_capture_storage_blocks_new_saved_copies() {
+        let root = temporary_export_directory("save-copy-new-managed");
+        let app = AppHandle::new(root.clone());
+        let state = SerialState::default();
+        let logs = root.join("logs");
+        let previous = root.join("previous");
+        std::fs::create_dir(&logs).unwrap();
+        std::fs::create_dir(&previous).unwrap();
+        let mut settings = ApplicationSettings::default();
+        settings.storage.log_directory = previous.display().to_string();
+        save_preferences(app.clone(), &state, settings).unwrap();
+        save_preferences(app.clone(), &state, ApplicationSettings::default()).unwrap();
+
+        let source = logs.join("source.log");
+        std::fs::write(&source, b"source capture\n").unwrap();
+        for directory in [&logs, &previous] {
+            for name in ["copy.log", "copy.log.timing"] {
+                let destination = directory.join(name);
+                assert!(save_saved_log_sidecar(
+                    app.clone(),
+                    &state,
+                    source.display().to_string(),
+                    destination.display().to_string(),
+                )
+                .is_err());
+                assert!(!destination.exists());
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn managed_capture_storage_charges_new_folder_to_live_quota() {
+        let root = temporary_export_directory("new-folder-live-quota");
+        let app = AppHandle::new(root.clone());
+        let state = SerialState::default();
+        let logs = root.join("logs");
+        let replacement = root.join("replacement");
+        std::fs::create_dir(&logs).unwrap();
+        std::fs::create_dir(&replacement).unwrap();
+        std::fs::write(logs.join("current.log"), b"on disk").unwrap();
+        let saved = replacement.join("saved.log");
+        std::fs::write(&saved, b"board\n").unwrap();
+        let mut timing = TimingWriter::create(&saved).unwrap();
+        timing.record(6, 1000).unwrap();
+        timing.flush(false).unwrap();
+        drop(timing);
+
+        state
+            .sessions
+            .lock()
+            .unwrap()
+            .insert("live".into(), super::tests::test_active_session("live"));
+        // Seven bytes are on disk and four more are held by the active capture.
+        state.capture_quota.lock().unwrap().used_bytes = 11;
+        let usage = || {
+            dispatch_sidecar_request(
+                app.clone(),
+                &state,
+                "get_capture_storage_usage",
+                serde_json::json!({}),
+            )
+            .unwrap()
+        };
+        assert_eq!(usage(), 11);
+
+        let mut settings = ApplicationSettings::default();
+        settings.storage.log_directory = replacement.display().to_string();
+        save_preferences(app.clone(), &state, settings.clone()).unwrap();
+        assert_eq!(usage(), 41);
+        save_preferences(app.clone(), &state, ApplicationSettings::default()).unwrap();
+        save_preferences(app.clone(), &state, settings).unwrap();
+        assert_eq!(usage(), 41);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn capture_folder_cannot_change_while_a_bundle_import_is_reserved() {
@@ -8751,7 +9240,7 @@ mod sidecar_protocol_tests {
         let destination = root.join("existing");
         std::fs::write(&source, b"new").unwrap();
         std::fs::write(&destination, b"original").unwrap();
-        assert!(publish_new_bundle_file(&source, &destination).is_err());
+        assert!(publish_new_file(&source, &destination).is_err());
         assert_eq!(std::fs::read(&destination).unwrap(), b"original");
         assert_eq!(std::fs::read(&source).unwrap(), b"new");
         std::fs::remove_dir_all(root).unwrap();
@@ -8868,7 +9357,7 @@ mod sidecar_protocol_tests {
             destination.metadata().unwrap().ino()
         );
 
-        copy_saved_log_atomically(&source, &destination).unwrap();
+        copy_saved_log_atomically(&source, &destination, replace_saved_log_destination).unwrap();
         assert_ne!(
             source.metadata().unwrap().ino(),
             destination.metadata().unwrap().ino()
@@ -8892,7 +9381,7 @@ mod sidecar_protocol_tests {
         std::fs::write(&protected, b"must remain unchanged").unwrap();
         symlink(&protected, &destination).unwrap();
 
-        copy_saved_log_atomically(&source, &destination).unwrap();
+        copy_saved_log_atomically(&source, &destination, replace_saved_log_destination).unwrap();
         assert!(!std::fs::symlink_metadata(&destination)
             .unwrap()
             .file_type()
@@ -8912,7 +9401,10 @@ mod sidecar_protocol_tests {
         std::fs::write(&source, b"capture bytes").unwrap();
         std::fs::create_dir(&destination).unwrap();
 
-        assert!(copy_saved_log_atomically(&source, &destination).is_err());
+        assert!(
+            copy_saved_log_atomically(&source, &destination, replace_saved_log_destination)
+                .is_err()
+        );
         let names = std::fs::read_dir(&directory)
             .unwrap()
             .map(|entry| entry.unwrap().file_name())

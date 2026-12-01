@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Check, ChevronDown, ChevronRight, ShieldCheck, Smartphone, TerminalSquare } from 'lucide-react';
 import { MobileCompanionPreview } from './MobileCompanionPreview';
 import { MobileSharePanel, type MobileSharePanelState, WorkspaceMobileSharePanel } from './MobileSharePanel';
@@ -31,14 +31,11 @@ function connectionLabel(state: MonitorConnectionState) {
 export function MobileShareScreen({ nativeEnabled, sessions, selectedSessionId, onSelectSession }: MobileShareScreenProps) {
   const selectedSession = sessions.find((session) => session.id === selectedSessionId);
   const activeSessionCount = sessions.filter((session) => session.native && session.connectionState === 'connected').length;
-  const [terminalShareState, setTerminalShareState] = useState<MobileSharePanelState | null>(null);
+  const [terminalShare, setTerminalShare] = useState<{ sessionId: string | null; state: MobileSharePanelState } | null>(null);
   const [workspaceShareState, setWorkspaceShareState] = useState<MobileSharePanelState | null>(null);
-  const onTerminalShareStateChange = useCallback((state: MobileSharePanelState) => setTerminalShareState(state), []);
+  const onTerminalShareStateChange = useCallback((state: MobileSharePanelState) => setTerminalShare({ sessionId: selectedSessionId, state }), [selectedSessionId]);
   const onWorkspaceShareStateChange = useCallback((state: MobileSharePanelState) => setWorkspaceShareState(state), []);
-
-  useEffect(() => {
-    setTerminalShareState(null);
-  }, [selectedSessionId]);
+  const terminalShareState = terminalShare && terminalShare.sessionId === selectedSession?.id ? terminalShare.state : null;
 
   const previewStatus = !nativeEnabled
     ? 'Browser preview'
@@ -111,6 +108,7 @@ export function MobileShareScreen({ nativeEnabled, sessions, selectedSessionId, 
           </div>
 
           {selectedSession ? <MobileSharePanel
+            key={selectedSession.id}
             embedded
             sessionId={selectedSession.id}
             nativeSession={selectedSession.native}

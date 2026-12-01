@@ -430,7 +430,8 @@ function parseDelimitedCells(line: string, delimiter: ',' | '\t'): string[] | nu
 }
 
 function headerField(cell: string): { key: string; unit?: string } | null {
-  if (!cell || cell.length > 80 || /[\r\n\u0000-\u001F]/u.test(cell)) return null;
+  // An exponent marker can make a numeric value look like a field name.
+  if (!cell || cell.length > 80 || FINITE_NUMBER_PATTERN.test(cell) || /[\r\n\u0000-\u001F]/u.test(cell)) return null;
   const unitMatch = cell.match(HEADER_UNIT_PATTERN);
   const key = (unitMatch?.[1] ?? cell).trim();
   const unit = normalizeUnit(unitMatch?.[2] ?? unitMatch?.[3]);

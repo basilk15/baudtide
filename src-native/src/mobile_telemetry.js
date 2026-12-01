@@ -146,7 +146,8 @@
     if(quoted)return null;cells.push(cell.trim());return cells;
   }
   function headerField(cell){
-    if(!cell||cell.length>80||/[\r\n\u0000-\u001F]/u.test(cell))return null;
+    // An exponent marker can make a numeric value look like a field name.
+    if(!cell||cell.length>80||NUMBER_PATTERN.test(cell)||/[\r\n\u0000-\u001F]/u.test(cell))return null;
     const match=cell.match(HEADER_UNIT_PATTERN);const key=(match?.[1]||cell).trim();
     if(!key||key.length>64)return null;
     return {key,unit:normalizeUnit(match?.[2]||match?.[3])};
@@ -247,7 +248,7 @@
   function requestRender(){if(chartPaused||renderPending)return;renderPending=true;if(window.requestAnimationFrame)window.requestAnimationFrame(render);else window.setTimeout(render,0)}
   function push(event){
     if(!event||typeof event.text!=='string')return;
-    if(activeStreamId==='single'&&event.sessionId)activeStreamId=event.sessionId;
+    if(activeStreamId==='single'&&event.sessionId)activeStreamId=window.baudtideMobileSelectedSessionId||event.sessionId;
     const id=event.sessionId||'single';const state=streamState(id);const records=state.parser.push(event.text,{timestamp:event.timestamp||new Date().toISOString(),sequence:Number.isSafeInteger(event.sequence)?event.sequence:state.sampleCount+1});
     if(!records.length)return;records.forEach(record=>addRecord(state,record));if(id===activeStreamId)requestRender();
   }

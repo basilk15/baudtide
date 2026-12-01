@@ -114,12 +114,14 @@ export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnect
     catch (reason) { setNotebookError(String(reason instanceof Error ? reason.message : reason)); setNotebookUnavailable(true); }
   };
   useEffect(() => { if (nativeEnabled) reloadNotebooks(); }, [nativeEnabled]);
-  const [logs, setLogs] = useState<SavedLog[]>([]);
+  const [listing, setListing] = useState<{ requestId: number; logs: SavedLog[] }>({ requestId: 0, logs: [] });
+  const { logs } = listing;
   const [query, setQuery] = useState('');
   const [fullSearch, setFullSearch] = useState(false);
   const [stateFilter, setStateFilter] = useState<LogStateFilter>('all');
   const [sort, setSort] = useState<LogSort>('newest');
-  const [searchResponse, setSearchResponse] = useState<{ query: string; response: SavedLogSearchResponse } | null>(null);
+  const [searchResponse, setSearchResponse] = useState<{ query: string; requestId: number; response: SavedLogSearchResponse } | null>(null);
+  const [searchError, setSearchError] = useState('');
   const [isSearching, setSearching] = useState(false);
   const [isLoading, setLoading] = useState(nativeEnabled);
   const [isRefreshing, setRefreshing] = useState(false);
@@ -157,6 +159,8 @@ export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnect
   const [bundleReview, setBundleReview] = useState<{ log: SavedLog; notes: PortableCaptureNote[]; profiles: TelemetryDecoderProfile[]; timing: 'recorded' | 'approximate' } | null>(null);
   const [bundleError, setBundleError] = useState('');
   const completedBundleIds = useRef(new Set<string>());
+  const libraryRequestSequence = useRef(0);
+  const lastCompletedListing = useRef(0);
   const fullSearchSequence = useRef(0);
   const activeFullSearch = useRef<{ id: string; cancel: () => void } | null>(null);
   const deletedLogPaths = useRef(new Set<string>());
@@ -185,17 +189,22 @@ export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnect
     return messages.join(' ');
   };
 
-  const refresh = async (showSpinner = true) => {
+  const refresh = async ({ showSpinner = false, rerunSearch = false } = {}) => {
     if (!nativeEnabled) return;
+    const requestId = ++libraryRequestSequence.current;
     if (showSpinner) setRefreshing(true);
     try {
       const nextLogs = await listNativeSavedLogs();
-      setLogs(nextLogs.filter((log) => !deletedLogPaths.current.has(log.path)));
+      if (requestId < lastCompletedListing.current) return;
+      setListing({ requestId, logs: nextLogs.filter((log) => !deletedLogPaths.current.has(log.path)) });
       setError('');
     } catch (reason) {
+      if (requestId < lastCompletedListing.current) return;
       setError(reason instanceof Error ? reason.message : 'Could not load saved logs.');
     } finally {
+      lastCompletedListing.current = Math.max(lastCompletedListing.current, requestId);
       setLoading(false);
+      if (rerunSearch) setLibraryRevision((current) => current + 1);
       if (showSpinner) setRefreshing(false);
     }
   };
@@ -205,8 +214,8 @@ export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnect
       setLoading(false);
       return undefined;
     }
-    void refresh(false);
-    const timer = activeLogPath ? window.setInterval(() => void refresh(false), 2_000) : undefined;
+    void refresh();
+    const timer = activeLogPath ? window.setInterval(() => void refresh(), 2_000) : undefined;
     return () => { if (timer) window.clearInterval(timer); };
     // The active file path intentionally restarts the lightweight refresh only when capture changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -248,7 +257,7 @@ export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnect
         setPendingBundles((current) => [...current.filter((item) => item.id !== pending.id), pending]);
         restorationError = reason instanceof Error ? reason.message : 'Capture imported, but its notes or decoder could not be restored.';
       }
-      await refresh(false);
+      await refresh({ rerunSearch: true });
       if (restorationError) setError(restorationError);
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not import the capture bundle.'); }
     finally { setBundleBusy(false); }
@@ -294,7 +303,7 @@ export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnect
     if (!nativeEnabled || !normalized) {
       setSearchResponse(null);
       setSearching(false);
-      setError('');
+      setSearchError('');
       return undefined;
     }
     let cancelled = false;
@@ -312,26 +321,28 @@ export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnect
     // debouncing so its results cannot be rendered under the new query, even
     // if the new native search subsequently fails.
     setSearchResponse(null);
-    setError('');
+    setSearchError('');
     setSearching(true);
     timer = window.setTimeout(() => {
+      const requestId = ++libraryRequestSequence.current;
       void searchNativeSavedLogs(normalized, fullSearch, searchId)
         .then((response) => {
           if (!cancelled) {
             setSearchResponse({
               query: normalized,
+              requestId,
               response: {
                 ...response,
                 results: response.results.filter((result) => !deletedLogPaths.current.has(result.log.path)),
               },
             });
-            setError('');
+            setSearchError('');
           }
         })
         .catch((reason) => {
           if (!cancelled) {
             setSearchResponse(null);
-            setError(reason instanceof Error ? reason.message : 'Could not search saved logs.');
+            setSearchError(reason instanceof Error ? reason.message : 'Could not search saved logs.');
           }
         })
         .finally(() => {
@@ -351,11 +362,12 @@ export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnect
     activeSearch.cancel();
     activeFullSearch.current = null;
     setSearchResponse(null);
-    setError('');
+    setSearchError('');
     setSearching(false);
   };
 
-  const activeSearchResponse = searchResponse?.query === query.trim() ? searchResponse.response : null;
+  const activeSearch = searchResponse?.query === query.trim() ? searchResponse : null;
+  const activeSearchResponse = activeSearch?.response ?? null;
   const isActiveCapture = (log: SavedLog) =>
     log.state === 'capturing' || Boolean(activeLogPath && activeLogPath === log.path);
 
@@ -369,12 +381,23 @@ export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnect
     return !isActiveCapture(log) && log.state !== 'error' && log.state !== 'quota-reached' && log.state !== 'interrupted';
   };
 
+  const latestLogsByPath = useMemo(() => {
+    const byPath = new Map(listing.logs.map((log) => [log.path, log]));
+    if (activeSearch) {
+      // Reconcile metadata by request order. A poll can finish while a long search is still running.
+      const searchIsNewer = activeSearch.requestId > listing.requestId;
+      for (const { log } of activeSearch.response.results) {
+        if (searchIsNewer || !byPath.has(log.path)) byPath.set(log.path, log);
+      }
+    }
+    return byPath;
+  }, [activeSearch, listing]);
   const searchedLogs = useMemo(() => {
     if (!query.trim()) return logs.filter((log) => !deletedLogPaths.current.has(log.path));
     return activeSearchResponse?.results
-      .map((result) => result.log)
+      .map(({ log }) => latestLogsByPath.get(log.path) ?? log)
       .filter((log) => !deletedLogPaths.current.has(log.path)) ?? [];
-  }, [activeSearchResponse, logs, query]);
+  }, [activeSearchResponse, latestLogsByPath, logs, query]);
   const searchResultsByPath = useMemo(() => new Map(activeSearchResponse?.results.map((result) => [result.log.path, result]) ?? []), [activeSearchResponse]);
   const locallyFilteredLogs = useMemo(() => searchedLogs.filter(log => (!favoritesOnly || organization[log.path]?.favorite)
     && (!tagFilter || organization[log.path]?.tags.includes(tagFilter))
@@ -403,7 +426,7 @@ export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnect
     }
     organizationFocusPath.current = '';
   }, [organizedLogs, editingOrganizationPath]);
-  const activeCount = logs.filter(isActiveCapture).length;
+  const activeCount = [...latestLogsByPath.values()].filter(isActiveCapture).length;
   const hasActiveOrganization = stateFilter !== 'all' || sort !== 'newest' || favoritesOnly || !!tagFilter || !!notebookQuery;
 
   const resetOrganization = () => {
@@ -487,12 +510,12 @@ export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnect
 
   const deleteLog = async (log: SavedLog) => {
     if (deleteInFlight.current) return;
-    const latestLog = logs.find((candidate) => candidate.path === log.path) ?? log;
+    const latestLog = latestLogsByPath.get(log.path) ?? log;
     if (isActiveCapture(latestLog)) {
       const message = 'This capture is still recording. Disconnect its serial session before deleting it.';
       setDeletionError(message);
       setError(message);
-      void refresh(false);
+      void refresh();
       return;
     }
     deleteInFlight.current = log.path;
@@ -506,7 +529,7 @@ export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnect
       catch (reason) { if (reason instanceof CaptureOrganizationReadError) setOrganizationUnavailable(true); setOrganizationError(`Capture deleted, but local tags and favorites could not be cleaned up. ${reason instanceof Error ? reason.message : ''}`); }
       deletedLogPaths.current.add(log.path);
       previewSequence.current += 1;
-      setLogs((current) => current.filter((candidate) => candidate.path !== log.path));
+      setListing((current) => ({ ...current, logs: current.logs.filter((candidate) => candidate.path !== log.path) }));
       setSearchResponse((current) => current && {
         ...current,
         response: { ...current.response, results: current.response.results.filter((result) => result.log.path !== log.path) },
@@ -521,7 +544,7 @@ export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnect
       const message = reason instanceof Error ? reason.message : 'Could not delete that saved log.';
       setDeletionError(message);
       setError(message);
-      void refresh(false);
+      void refresh();
     } finally {
       deleteInFlight.current = null;
       setDeleting(null);
@@ -529,7 +552,7 @@ export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnect
   };
 
   const pendingDeletionIsActive = pendingDeletion
-    ? isActiveCapture(logs.find((log) => log.path === pendingDeletion.path) ?? pendingDeletion)
+    ? isActiveCapture(latestLogsByPath.get(pendingDeletion.path) ?? pendingDeletion)
     : false;
 
   useEffect(() => {
@@ -576,7 +599,7 @@ export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnect
   return <section className="sd-saved-logs" aria-label="Saved serial logs">
     <header className="sd-saved-logs-header">
       <div><h1>Saved logs</h1><p>Browse and organize local captures. Recording starts with every live terminal.</p></div>
-      <div className="bt-bundle-header-actions"><button className="sd-secondary-button" type="button" disabled={bundleBusy} aria-expanded={examplesVisible} aria-controls="example-capture-gallery" onClick={(event) => { examplesTrigger.current = event.currentTarget; setExamplesVisible(!examplesVisible); }}>Examples</button><button className="sd-primary-button" type="button" disabled={bundleBusy} onClick={() => void importBundle()}><Upload size={16} /> Import bundle</button><button ref={refreshButton} className="sd-secondary-button" type="button" onClick={() => void refresh()} disabled={isRefreshing}><RefreshCw className={isRefreshing ? 'sd-spin' : ''} size={16} /> Refresh</button></div>
+      <div className="bt-bundle-header-actions"><button className="sd-secondary-button" type="button" disabled={bundleBusy} aria-expanded={examplesVisible} aria-controls="example-capture-gallery" onClick={(event) => { examplesTrigger.current = event.currentTarget; setExamplesVisible(!examplesVisible); }}>Examples</button><button className="sd-primary-button" type="button" disabled={bundleBusy} onClick={() => void importBundle()}><Upload size={16} /> Import bundle</button><button ref={refreshButton} className="sd-secondary-button" type="button" onClick={() => void refresh({ showSpinner: true, rerunSearch: true })} disabled={isRefreshing}><RefreshCw className={isRefreshing ? 'sd-spin' : ''} size={16} /> Refresh</button></div>
     </header>
 
     {organizationError && <div className="bt-capture-organization-error" role="alert"><span>{organizationError}</span><button className="sd-secondary-button" type="button" onClick={reloadOrganization}>Retry organization</button></div>}
@@ -585,9 +608,10 @@ export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnect
     {importedCapturePath && logs.some(log => log.path === importedCapturePath) && <div className="bt-examples-imported" role="status"><Check size={16} /><span>Capture ready to inspect.</span><button className="sd-secondary-button" type="button" onClick={() => { const log = logs.find(item => item.path === importedCapturePath); if (log) onOpenInVisualize(log); }}>Open imported capture</button></div>}
 
     {error && <div className="sd-saved-logs-alert" role="alert"><AlertTriangle size={16} /> {error}</div>}
+    {searchError && <div className="sd-saved-logs-alert" role="alert"><AlertTriangle size={16} /> {searchError}</div>}
     {pendingBundles.length > 0 && <section className="bt-bundle-recovery" aria-label="Imports needing attention"><div><strong>Finish restoring imported captures</strong><p>The captures are saved. Retry to restore their notes and decoder profiles. If notes cannot be saved, you can skip importing them.</p></div><div>{pendingBundles.map((pending) => <span className="bt-bundle-recovery-actions" key={pending.id}><button className="sd-secondary-button" type="button" disabled={bundleBusy} onClick={() => void retryBundle(pending)}>Retry {pending.metadata.name}</button>{pending.metadata.notes.length > 0 && <button className="sd-secondary-button" type="button" disabled={bundleBusy} onClick={() => void retryBundle(pending, true)}>Skip note import</button>}</span>)}</div></section>}
 
-    {activeCount > 0 && <section className="sd-active-capture-summary"><span><Radio size={17} /></span><div><strong>{activeCount === 1 ? '1 capture is active' : `${activeCount} captures are active`}</strong><p>Its raw log is already listed below and grows while monitoring continues.</p></div><button type="button" onClick={() => void refresh(false)}>Update size</button></section>}
+    {activeCount > 0 && <section className="sd-active-capture-summary"><span><Radio size={17} /></span><div><strong>{activeCount === 1 ? '1 capture is active' : `${activeCount} captures are active`}</strong><p>Its raw log is already listed below and grows while monitoring continues.</p></div><button type="button" onClick={() => void refresh()}>Update size</button></section>}
 
     <section className="sd-saved-logs-toolbar">
       <label className="sd-saved-logs-search"><Search size={17} aria-hidden="true" /><input aria-label="Search metadata and captured content" name="capture-search" autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search metadata and captured content" /></label>
@@ -615,7 +639,7 @@ export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnect
     </section>
     <div className="bt-library-tools"><label>Find in notebooks and tags<input type="search" value={notebookQuery} onChange={event => setNotebookQuery(event.target.value)} placeholder="Firmware, test conditions, or tag…" disabled={notebookUnavailable || organizationUnavailable} /></label><p>Filters local titles, notes, and tags. Use the capture search above for serial output.</p></div>
     {notebookError && <div className="bt-capture-organization-error" role="alert">{notebookError}<button type="button" className="sd-secondary-button" onClick={reloadNotebooks}>Retry notebooks</button></div>}
-    <CaptureInventoryExport logs={organizedLogs} notebooks={notebooks} organization={organization} disabled={isLoading || isSearching || notebookUnavailable || organizationUnavailable || !!error} onExport={() => setNotice('Inventory download requested.')} />
+    <CaptureInventoryExport logs={organizedLogs} notebooks={notebooks} organization={organization} disabled={isLoading || isRefreshing || isSearching || notebookUnavailable || organizationUnavailable || !!error || !!searchError} onExport={() => setNotice('Inventory download requested.')} />
     {activeSearchResponse && <p className="sd-saved-logs-search-note">{describeSearchResponse(activeSearchResponse)}</p>}
 
     {isLoading || (isSearching && !activeSearchResponse) ? <div className="sd-saved-logs-loading"><LoaderCircle className="sd-spin" size={21} /> {isLoading ? 'Loading local captures…' : fullSearch ? 'Searching and refreshing the local text index…' : 'Searching local captures…'}</div>

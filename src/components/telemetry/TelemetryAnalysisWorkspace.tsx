@@ -4,7 +4,7 @@ import { CaptureComparisonPanel } from './CaptureComparisonPanel';
 import type { CaptureComparisonSettings } from '../../lib/captures/captureComparison';
 import { useBenchEvents } from '../../hooks/useBenchEvents';
 import { useDocumentVisible } from '../../hooks/useDocumentVisible';
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   AlertTriangle,
   BookmarkPlus,
@@ -383,6 +383,7 @@ export function TelemetryAnalysisWorkspace({
   }, [workspaceVisible]);
   const [inspection, setInspection] = useState<EventInspection | null>(null);
   const inspectionRead = useRef<AbortController | null>(null);
+  const closeInspection = useCallback(() => { inspectionRead.current?.abort(); setInspection(null); }, []);
   useEffect(() => () => inspectionRead.current?.abort(), []);
   const [watchFieldId, setWatchFieldId] = useState('');
   const [watchCondition, setWatchCondition] = useState<TelemetryAlertCondition>('above');
@@ -402,7 +403,7 @@ export function TelemetryAnalysisWorkspace({
   const historyMounted = useRef(true);
   const [watchFormError, setWatchFormError] = useState('');
   const [watchStateRevision, setWatchStateRevision] = useState(0);
-  const requestedCaptureHandled = useRef<string | null>(null);
+  const requestedCapture = useRef<{ controller: AbortController; started: boolean } | null>(null);
   const requestedAnalysisHandled = useRef<{ id: string; revision: number } | null>(null);
   const requestedAnalysisRef = useRef(requestedAnalysis);
   requestedAnalysisRef.current = requestedAnalysis;
@@ -502,7 +503,22 @@ export function TelemetryAnalysisWorkspace({
     };
   }, [resolvedViewedSourceId, displayPaused, displayVisible]);
 
-  const loadCapture = useCallback(async (log: SavedLog, profile?: TelemetryDecoderProfile, replace = false, requestedRange?: CaptureRange, signal?: AbortSignal) => {
+  const initializeSignalSelection = useCallback((source: AnalysisSource) => {
+    const fields = source.snapshot.fields;
+    if (!fields.length || pendingSelections.current.has(source.id) || configuredSources.current.has(source.id)) return;
+    configuredSources.current.add(source.id);
+    const fieldIds = fields.map((field) => sourceFieldId(source.id, field.key));
+    setSelectedFields((current) => {
+      const next = current.some((id) => fieldIds.includes(id)) ? current : [...current, ...fieldIds.slice(0, 3)];
+      rememberSignalSelection(next, source.id);
+      return next;
+    });
+  }, []);
+
+  const loadCapture = useCallback(async (
+    log: SavedLog, profile?: TelemetryDecoderProfile, replace = false, requestedRange?: CaptureRange,
+    { signal, focus = true }: { signal?: AbortSignal; focus?: boolean } = {},
+  ) => {
     signal?.throwIfAborted();
     const id = recordedSourceId(log.path);
     if (recordedSources[id] && !replace) {
@@ -516,8 +532,15 @@ export function TelemetryAnalysisWorkspace({
     setLoadingPath(log.path); setLoadProgress(0); setLibraryError('');
     try {
       const selectedProfile = profile ?? (!replace ? decoderForImportedCapture(log.path) : undefined);
-      const result = await analyzeNativeCapture(id, log, { profile: selectedProfile, signal: abort.signal, onProgress: setLoadProgress });
-      abort.signal.throwIfAborted(); captureIndexes.current.add(result.index);
+      const result = await analyzeNativeCapture(id, log, {
+        profile: selectedProfile, signal: abort.signal,
+        onProgress: (fraction) => { if (!abort.signal.aborted) setLoadProgress(fraction); },
+      });
+      if (abort.signal.aborted) {
+        await result.index.dispose().catch(() => undefined);
+        return undefined;
+      }
+      captureIndexes.current.add(result.index);
       const selection = requestedRange ? {
         start: Math.max(result.index.range.start, Math.min(result.index.range.end, requestedRange.start)),
         end: Math.max(result.index.range.start, Math.min(result.index.range.end, requestedRange.end)),
@@ -529,7 +552,7 @@ export function TelemetryAnalysisWorkspace({
       if (previous) { captureIndexes.current.delete(previous.index); void previous.index.dispose().catch(() => undefined); }
       setActiveSourceIds((current) => current.includes(id) ? current : [...current, id]);
       setReplayProgress(1);
-      if (!restoreIntent.current) { setViewedSourceId(id); setRangeSourceId(id); }
+      if (focus && !restoreIntent.current) { setViewedSourceId(id); setRangeSourceId(id); }
       setNotice(`${log.sessionName} indexed ${result.index.totalRecords.toLocaleString()} telemetry records from the complete capture.`);
       return source;
     } catch (reason) {
@@ -541,23 +564,53 @@ export function TelemetryAnalysisWorkspace({
     }
   }, [recordedSources]);
 
+  useLayoutEffect(() => {
+    // Invalidate the earlier request during the commit that replaces it.
+    if (!requestedCapturePath) return;
+    const controller = new AbortController();
+    requestedCapture.current = { controller, started: false };
+    return () => { controller.abort(); requestedCapture.current = null; };
+  }, [requestedCapturePath]);
+
   useEffect(() => {
-    if (!requestedCapturePath) {
-      requestedCaptureHandled.current = null;
-      return;
-    }
+    const request = requestedCapture.current;
+    if (!requestedCapturePath || !request || request.started) return;
+    // Restoring can replace the active source list, and exporting can hold the
+    // index that an updated capture would replace.
+    if (exporting || restoringWorkspace || requestedAnalysis || (savedLibrary.activeId && !initialRestoreDone.current)) return;
     // This view stays mounted while hidden. A new request must use the current
     // refresh, including when an older, nonempty capture list is still retained.
-    if (!loadedLibraryRefresh || loadedLibraryRefresh !== libraryRefresh.current || requestedCaptureHandled.current === requestedCapturePath) return;
-    requestedCaptureHandled.current = requestedCapturePath;
+    if (!loadedLibraryRefresh || loadedLibraryRefresh !== libraryRefresh.current) return;
+    request.started = true;
     const log = logs.find((candidate) => candidate.path === requestedCapturePath);
     if (!log) {
       setLibraryError('That saved capture is no longer in the local library.');
       onRequestedCaptureOpened?.();
       return;
     }
-    void loadCapture(log).finally(() => onRequestedCaptureOpened?.());
-  }, [loadCapture, logs, loadedLibraryRefresh, onRequestedCaptureOpened, requestedCapturePath]);
+    closeInspection();
+    const { signal } = request.controller;
+    const previous = recordedSources[recordedSourceId(log.path)];
+    const replace = previous && (['sizeBytes', 'modifiedAt', 'state', 'startedAt', 'endedAt', 'sessionId'] as const)
+      .some((property) => previous.log[property] !== log[property]);
+    // A full-range selection expands with a growing capture. Keep an explicit subrange.
+    const range = previous && (previous.selection.start !== previous.index.range.start || previous.selection.end !== previous.index.range.end)
+      ? previous.selection : undefined;
+    void loadCapture(log, previous?.decoderProfile, replace, range, { signal, focus: false }).then((source) => {
+      if (signal.aborted) return;
+      if (source) {
+        const savedSource = savedLibrary.workspaces.find((workspace) => workspace.id === activeWorkspaceId)?.sources
+          .some((preset) => preset.kind === 'recorded' && preset.target === source.log.path);
+        if (!savedSource) initializeSignalSelection(source);
+        setViewedSourceId(source.id);
+        setRangeSourceId(source.id);
+        setFieldQuery('');
+        setReplayPlaying(false);
+        setReplayProgress(1);
+      }
+      onRequestedCaptureOpened?.();
+    });
+  }, [activeWorkspaceId, closeInspection, exporting, initializeSignalSelection, loadCapture, logs, loadedLibraryRefresh, onRequestedCaptureOpened, recordedSources, requestedAnalysis, requestedCapturePath, restoringWorkspace, savedLibrary]);
 
   const liveSources = useMemo<LiveSource[]>(() => sessions.map((session) => {
     const id = liveSourceId(session);
@@ -807,11 +860,7 @@ export function TelemetryAnalysisWorkspace({
   const visibleSelectedFields = useMemo(() => visibleFields.filter((field) => selectedFieldSet.has(field.id)), [visibleFields, selectedFieldSet]);
   const chooseViewedSource = (source: AnalysisSource) => {
     closeInspection();
-    const fields = displayFields.filter((field) => field.sourceId === source.id);
-    if (!activeWorkspaceId && fields.length && !configuredSources.current.has(source.id)) {
-      configuredSources.current.add(source.id);
-      setSelectedFields((current) => { const next = current.some((id) => fields.some((field) => field.id === id)) ? current : [...current, ...fields.slice(0, 3).map((field) => field.id)]; rememberSignalSelection(next, source.id); return next; });
-    }
+    if (!activeWorkspaceId) initializeSignalSelection(source);
     setViewedSourceId(source.id);
     setFieldQuery('');
     if (source.kind === 'recorded') setRangeSourceId(source.id);
@@ -823,10 +872,8 @@ export function TelemetryAnalysisWorkspace({
     return () => animation?.cancel();
   }, [viewedSource?.id]);
   useEffect(() => {
-    if (!viewedSource || !visibleFields.length || restoringWorkspace || activeWorkspaceId || pendingSelections.current.has(viewedSource.id) || configuredSources.current.has(viewedSource.id)) return;
-    configuredSources.current.add(viewedSource.id);
-    setSelectedFields((current) => { const next = current.some((id) => visibleFields.some((field) => field.id === id)) ? current : [...current, ...visibleFields.slice(0, 3).map((field) => field.id)]; rememberSignalSelection(next, viewedSource.id); return next; });
-  }, [viewedSource?.id, visibleFields, restoringWorkspace, activeWorkspaceId]);
+    if (viewedSource && !restoringWorkspace && !activeWorkspaceId) initializeSignalSelection(viewedSource);
+  }, [viewedSource, restoringWorkspace, activeWorkspaceId, initializeSignalSelection]);
   const watchableFields = useMemo(() => displayFields.filter((field) => sourcesById.get(field.sourceId)?.kind === 'live'), [displayFields, sourcesById]);
   const watchFieldsById = useMemo(() => new Map(watchableFields.map((field) => [field.id, field])), [watchableFields]);
   const watchEventHandler = useRef<(event: TelemetryAlertEvent) => void>(() => undefined);
@@ -1270,7 +1317,6 @@ export function TelemetryAnalysisWorkspace({
     currentMs: viewedSource.kind === 'recorded' ? (replayTimeline.sourceEnds.get(viewedSource.id) ?? viewedSource.selection.end) : Date.now(),
   } : undefined;
 
-  const closeInspection = () => { inspectionRead.current?.abort(); setInspection(null); };
   const inspectEvent = async (event: CaptureEvent, before = 10, after = 10) => {
     inspectionRead.current?.abort();
     const abort = new AbortController(); inspectionRead.current = abort;
@@ -1287,7 +1333,7 @@ export function TelemetryAnalysisWorkspace({
       const live = sessions.find((session) => session.capturePath === log.path);
       const decoder = previous?.decoderProfile ?? (live ? liveTelemetryStore.getSnapshot(live.uiKey).decoderProfile : undefined);
       // Reindex active recordings to include everything received since their last analysis.
-      const source = await loadCapture(log, decoder, log.state === 'capturing', range, abort.signal);
+      const source = await loadCapture(log, decoder, log.state === 'capturing', range, { signal: abort.signal });
       abort.signal.throwIfAborted();
       if (!source) throw new Error('The linked capture could not be opened. Inspect this event again to retry.');
       setRecordedSources((current) => current[source.id] ? { ...current, [source.id]: { ...current[source.id], selection: range } } : current);
