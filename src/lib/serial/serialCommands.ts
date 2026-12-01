@@ -8,8 +8,7 @@ export function parseHexBytes(input: string): { bytes: number[] } | { error: str
   if (!trimmed) return { error: 'Enter at least one byte, for example 48 65 6C 6C 6F.' };
   // Commas and whitespace may be freely combined around one separator, but a
   // comma can never stand in for a byte.
-  const normalizedSeparators = trimmed.replace(/\s*,\s*/g, ',');
-  if (normalizedSeparators.startsWith(',') || normalizedSeparators.endsWith(',') || normalizedSeparators.includes(',,')) {
+  if (trimmed.startsWith(',') || trimmed.endsWith(',') || /,\s*,/u.test(trimmed)) {
     return { error: 'Use one comma or whitespace separator between each byte.' };
   }
   const tokens = trimmed.split(/[\s,]+/);

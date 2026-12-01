@@ -1812,6 +1812,21 @@ button:disabled,
   }
 }
 
+@media (min-width: 761px) and (max-width: 1000px) {
+  .signaldeck-topbar .signaldeck-preview-label,
+  .signaldeck-topbar .sd-command-trigger > :is(span, kbd) {
+    display: none;
+  }
+  .signaldeck-topbar .signaldeck-breadcrumb {
+    min-width: 0;
+  }
+  .signaldeck-topbar .sd-command-trigger {
+    min-width: 38px;
+    justify-content: center;
+    padding-inline: 0;
+  }
+}
+
 /* Keep the command and navigation targets separate on compact windows. */
 @media (max-width: 380px) {
   .sd-mobile-brand,
@@ -1829,7 +1844,6 @@ button:disabled,
   .sd-settings-actions,
   .sd-port-dashboard-header > div:last-child,
   .sd-monitor-header-actions,
-  .sd-dialog-actions,
   .sd-log-delete-actions {
     width: 100%;
     align-items: stretch;
@@ -1840,7 +1854,6 @@ button:disabled,
   .sd-settings-actions > *,
   .sd-port-dashboard-header > div:last-child > *,
   .sd-monitor-header-actions > *,
-  .sd-dialog-actions > *,
   .sd-log-delete-actions > * {
     width: 100%;
     justify-content: center;

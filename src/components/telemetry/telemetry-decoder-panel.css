@@ -17,7 +17,7 @@
 .bt-decoder-source { overflow: hidden; color: var(--bt-analysis-soft); font: 12px/1.4 var(--bt-decoder-data-font); text-overflow: ellipsis; white-space: nowrap; }
 .bt-decoder-source b { color: var(--bt-analysis-aqua); font-weight: 650; }
 .bt-decoder-launcher-actions { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; min-width: 0; }
-.bt-decoder-launcher-actions .bt-decoder-mode-control { width: 210px; min-width: 0; }
+.bt-decoder-launcher-actions .bt-decoder-mode-control { width: min(100%, 14rem); min-width: 0; }
 .bt-decoder-panel.is-compact:not(.is-needs-setup) .bt-decoder-launcher { grid-template-columns: minmax(0, 1fr) auto; min-height: 76px; padding: 12px 18px; }
 .bt-decoder-panel.is-compact:not(.is-needs-setup) .bt-decoder-panel-icon { display: none; }
 .bt-decoder-panel.is-compact:not(.is-needs-setup) h2 { font-size: 15px; }
@@ -27,14 +27,14 @@
 .bt-decoder-source-attention button { border: 0; background: transparent; padding: 6px 0; color: var(--bt-analysis-ink); font-family: var(--bt-decoder-data-font); cursor: pointer; }
 .bt-decoder-source-attention button:hover { color: var(--bt-analysis-aqua); }
 .bt-decoder-source-attention button:focus-visible { outline: 2px solid var(--bt-analysis-aqua); outline-offset: 3px; }
-.bt-decoder-mode-control { display: grid; gap: 6px; }
+.bt-decoder-mode-control { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .bt-decoder-mode-control > span { color: var(--bt-analysis-soft); font: 650 12px/1.3 var(--bt-decoder-ui-font); }
 .bt-decoder-mode-control .sd-themed-select,
 .bt-decoder-mode-control .sd-themed-select-trigger { width: 100%; }
 .bt-decoder-mode-control .sd-themed-select-trigger { min-height: 44px; height: 44px; border-color: var(--bt-analysis-aqua); background: var(--bt-analysis-bench); color: var(--bt-analysis-ink); font-size: 14px; }
 .bt-decoder-mode-control .sd-themed-select-trigger:hover { border-color: var(--bt-analysis-aqua); background: var(--bt-analysis-raised); }
 .bt-decoder-panel .sd-themed-select-options { padding: 6px; }
-.bt-decoder-panel .sd-themed-select-options button { min-height: 44px; padding: 0 12px; font-size: 14px; line-height: 1.4; }
+.bt-decoder-panel .sd-themed-select-options button { min-height: 44px; padding: 0 12px; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
 .bt-decoder-collapse { justify-self: end; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--bt-analysis-soft); cursor: pointer; font: 600 12px/1.3 var(--bt-decoder-ui-font); }
 .bt-decoder-collapse:hover { color: var(--bt-analysis-ink); text-decoration: underline; }
 .bt-decoder-collapse:focus-visible { outline: 2px solid var(--bt-analysis-aqua); outline-offset: 3px; }

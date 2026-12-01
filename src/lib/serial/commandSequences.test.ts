@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CommandSequenceRunner, normalizeCommandSequences, type CommandSequence, type SequenceRunState } from './commandSequences';
+import { readCommandSequenceFile, serializeCommandSequence } from './commandSequenceFile';
 import type { CaptureEvent } from '../captures/captureEvents';
 
 const context = { sessionId: 'native', capturePath: '/board.log', sourceName: 'Board' };
@@ -20,6 +21,36 @@ function fixture() {
   return { runner, states, events, feed, record };
 }
 afterEach(() => vi.useRealTimers());
+
+describe('portable command sequences', () => {
+  it('round-trips all step settings while assigning fresh local IDs', async () => {
+    const original = structuredClone(sequence);
+    original.steps[0].command.payload = 'read\n\t😀  ';
+    const json = serializeCommandSequence(original);
+    expect(JSON.parse(json)).toEqual({
+      format: 'baudtide.command-sequence', version: 1,
+      name: original.name, steps: original.steps.map(({ id, ...step }) => step),
+    });
+    const imported = await readCommandSequenceFile(new Blob([json]));
+    expect(imported.id).not.toBe(original.id);
+    expect(imported.steps.every((step, index) => step.id !== original.steps[index].id)).toBe(true);
+    expect(imported.steps.map(({ id, ...step }) => step)).toEqual(original.steps.map(({ id, ...step }) => step));
+  });
+
+  it.each(['not JSON', '{}', '{"format":"baudtide.command-sequence","version":2}'])('rejects unsupported input %s', async (json) => {
+    await expect(readCommandSequenceFile(new Blob([json]))).rejects.toThrow('BaudTide command sequence');
+  });
+
+  it('rejects invalid steps and checks the byte limit before reading', async () => {
+    const file = JSON.parse(serializeCommandSequence(sequence));
+    file.steps[1].command.payload = 'invalid hex';
+    await expect(readCommandSequenceFile(new Blob([JSON.stringify(file)]))).rejects.toThrow('valid commands');
+    const read = vi.fn();
+    await expect(readCommandSequenceFile({ size: 2 * 1024 * 1024 + 1, text: read })).rejects.toThrow('2 MiB');
+    expect(read).not.toHaveBeenCalled();
+  });
+});
+
 describe('command sequence execution', () => {
   it('installs response checks before sending and records each result in its capture', async () => {
     const f = fixture();

@@ -26,7 +26,7 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 30px;
+  padding: 30px 30px 20px;
   scrollbar-gutter: stable;
   scrollbar-color: #46606f transparent;
   scrollbar-width: thin;
@@ -329,7 +329,7 @@
   display: flex;
   gap: 7px;
   align-items: flex-start;
-  margin-top: 15px;
+  margin-bottom: 12px;
   padding: 9px;
   border: 1px solid;
   border-radius: 7px;
@@ -338,11 +338,19 @@
 .sd-submit-error svg {
   flex: 0 0 auto;
 }
+.sd-submit-error span {
+  overflow-wrap: anywhere;
+}
+.sd-dialog-footer {
+  flex: 0 0 auto;
+  padding: 14px 30px;
+  border-block-start: 1px solid var(--color-border-subtle);
+  background: var(--color-surface);
+}
 .sd-dialog-actions {
   display: flex;
   justify-content: flex-end;
   gap: 9px;
-  margin-top: 22px;
 }
 .sd-secondary-button,
 .sd-monitor-danger-button,
@@ -390,7 +398,10 @@
 }
 @media (max-width: 470px) {
   .sd-dialog-scroll {
-    padding: 25px 20px;
+    padding: 25px 20px 18px;
+  }
+  .sd-dialog-footer {
+    padding-inline: 20px;
   }
   .sd-form-grid {
     grid-template-columns: 1fr;
@@ -403,6 +414,7 @@
   }
   .sd-dialog-actions button {
     flex: 1;
+    min-height: 44px;
   }
 }
 .sd-select-wrap {

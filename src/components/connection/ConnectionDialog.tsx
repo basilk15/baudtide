@@ -80,6 +80,10 @@ export function ConnectionDialog({
   const scanGuard = useRef(new PortScanGuard());
   const titleId = useId();
   const descriptionId = useId();
+  const formId = useId();
+  const portErrorId = `${formId}-port-error`;
+  const baudErrorId = `${formId}-baud-error`;
+  const nameErrorId = `${formId}-name-error`;
   const dialogRef = useRef<HTMLElement>(null);
   const dialogScrollRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -232,9 +236,10 @@ export function ConnectionDialog({
     focusRecentControl();
   };
 
-  const submit = async (event: FormEvent) => {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (isSubmitting) return;
+    if (isSubmitting || scanState === 'loading') return;
+    const form = event.currentTarget;
     const nextErrors: typeof errors = {};
     if (!port.trim()) nextErrors.port = 'Enter a serial-port path.';
     else if (activePorts.includes(port.trim())) nextErrors.port = `${port.trim()} is already open in a BaudTide terminal.`;
@@ -242,7 +247,10 @@ export function ConnectionDialog({
     if (!Number.isInteger(numericBaud) || numericBaud < 300 || numericBaud > 4000000) nextErrors.baudRate = 'Use a baud rate between 300 and 4,000,000.';
     if (!sessionName.trim()) nextErrors.sessionName = 'Give this session a name.';
     setErrors(nextErrors);
-    if (Object.keys(nextErrors).length) return;
+    if (Object.keys(nextErrors).length) {
+      window.requestAnimationFrame(() => form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+      return;
+    }
 
     setSubmitting(true);
     setSubmitError('');
@@ -287,7 +295,7 @@ export function ConnectionDialog({
           <p id={descriptionId} className="sd-dialog-subtitle">{nativeEnabled ? 'Choose a port and name the session. BaudTide will open it and start a raw local log immediately.' : 'Choose a port, name the session, and start monitoring. This browser preview does not open devices.'}</p>
           {initialSetupNotice && <p className="sd-dialog-setup-notice" role="status">{initialSetupNotice}</p>}
 
-          <form onSubmit={submit} noValidate>
+          <form id={formId} onSubmit={submit} noValidate>
           <p className="sd-recent-status" role="status" aria-live="polite" aria-atomic="true">{recentStatus}</p>
           {recentConnections.length > 0 && <section className="sd-recent-connections" aria-labelledby="recent-connections-heading">
             <div className="sd-recent-connections-heading">
@@ -316,25 +324,28 @@ export function ConnectionDialog({
           {scanNotice}
 
           <div className="sd-form-grid">
-            <label className="sd-form-field sd-full-width">Port
-              <ThemedSelect label="Serial port" value={manualPort ? '__manual__' : port} placeholder="Enter a port path manually…" invalid={Boolean(errors.port)} onChange={(value) => value === '__manual__' ? (scanGuard.current.choose(), setManualPort(true)) : selectPort(value)} options={[...(port && !manualPort && !ports.some((item) => item.path === port) ? [{ value: port, label: `${port} · not currently detected` }] : []), ...ports.map((item) => ({ value: item.path, label: `${item.path}${item.label ? ` · ${item.label}` : ''}` })), { value: '__manual__', label: 'Enter a port path manually…' }]} />
-              {errors.port && <small className="sd-field-error">{errors.port}</small>}
-            </label>
-            {manualPort && <label className="sd-form-field sd-full-width">Manual port path
-              <input className="sd-port-path-input" autoComplete="off" value={port} onChange={(event) => { scanGuard.current.choose(); updatePort(event.target.value); setErrors((current) => ({ ...current, port: undefined })); }} placeholder="e.g. /dev/ttyUSB0" aria-invalid={Boolean(errors.port)} />
-            </label>}
-            <label className="sd-form-field">Baud rate
-              <ThemedSelect label="Baud rate" value={customBaud ? '__custom__' : baudRate} placeholder="Select a baud rate" invalid={Boolean(errors.baudRate)} onChange={(value) => {
+            <div className="sd-form-field sd-full-width"><span>Port</span>
+              <ThemedSelect label="Serial port" value={manualPort ? '__manual__' : port} placeholder="Enter a port path manually…" invalid={Boolean(errors.port) && !manualPort} describedBy={errors.port && !manualPort ? portErrorId : undefined} onChange={(value) => value === '__manual__' ? (scanGuard.current.choose(), setManualPort(true)) : selectPort(value)} options={[...(port && !manualPort && !ports.some((item) => item.path === port) ? [{ value: port, label: `${port} · not currently detected` }] : []), ...ports.map((item) => ({ value: item.path, label: `${item.path}${item.label ? ` · ${item.label}` : ''}` })), { value: '__manual__', label: 'Enter a port path manually…' }]} />
+              {!manualPort && errors.port && <small id={portErrorId} className="sd-field-error">{errors.port}</small>}
+            </div>
+            {manualPort && <div className="sd-form-field sd-full-width">
+              <label htmlFor={`${formId}-port`}>Manual port path</label>
+              <input id={`${formId}-port`} className="sd-port-path-input" autoComplete="off" value={port} onChange={(event) => { scanGuard.current.choose(); updatePort(event.target.value); setErrors((current) => ({ ...current, port: undefined })); }} placeholder="e.g. /dev/ttyUSB0" aria-invalid={Boolean(errors.port)} aria-describedby={errors.port ? portErrorId : undefined} />
+              {errors.port && <small id={portErrorId} className="sd-field-error">{errors.port}</small>}
+            </div>}
+            <div className="sd-form-field"><span>Baud rate</span>
+              <ThemedSelect label="Baud rate" value={customBaud ? '__custom__' : baudRate} placeholder="Select a baud rate" invalid={Boolean(errors.baudRate) && !customBaud} describedBy={errors.baudRate && !customBaud ? baudErrorId : undefined} onChange={(value) => {
                 if (value === '__custom__') { setCustomBaud(true); setBaudRate(''); } else { setCustomBaud(false); setBaudRate(value); }
                 setErrors((current) => ({ ...current, baudRate: undefined }));
               }} options={[...baudRates.map((rate) => ({ value: String(rate), label: `${rate.toLocaleString()} baud` })), { value: '__custom__', label: 'Custom baud rate…' }]} />
-              {customBaud && <input inputMode="numeric" value={baudRate} onChange={(event) => { setBaudRate(event.target.value); setErrors((current) => ({ ...current, baudRate: undefined })); }} placeholder="Enter a baud rate" aria-invalid={Boolean(errors.baudRate)} />}
-              {errors.baudRate && <small className="sd-field-error">{errors.baudRate}</small>}
-            </label>
-            <label className="sd-form-field">Session name
-              <input autoComplete="off" value={sessionName} onChange={(event) => { setSessionName(event.target.value); setErrors((current) => ({ ...current, sessionName: undefined })); }} placeholder="e.g. Main controller" aria-invalid={Boolean(errors.sessionName)} />
-              {errors.sessionName && <small className="sd-field-error">{errors.sessionName}</small>}
-            </label>
+              {customBaud && <input aria-label="Custom baud rate" inputMode="numeric" value={baudRate} onChange={(event) => { setBaudRate(event.target.value); setErrors((current) => ({ ...current, baudRate: undefined })); }} placeholder="Enter a baud rate" aria-invalid={Boolean(errors.baudRate)} aria-describedby={errors.baudRate ? baudErrorId : undefined} />}
+              {errors.baudRate && <small id={baudErrorId} className="sd-field-error">{errors.baudRate}</small>}
+            </div>
+            <div className="sd-form-field">
+              <label htmlFor={`${formId}-name`}>Session name</label>
+              <input id={`${formId}-name`} autoComplete="off" value={sessionName} onChange={(event) => { setSessionName(event.target.value); setErrors((current) => ({ ...current, sessionName: undefined })); }} placeholder="e.g. Main controller" aria-invalid={Boolean(errors.sessionName)} aria-describedby={errors.sessionName ? nameErrorId : undefined} />
+              {errors.sessionName && <small id={nameErrorId} className="sd-field-error">{errors.sessionName}</small>}
+            </div>
             <fieldset className="sd-serial-settings sd-full-width">
               <legend>Serial framing</legend>
               <p>Use your device's documented framing and flow-control settings. Defaults are 8N1 with no flow control.</p>
@@ -354,15 +365,17 @@ export function ConnectionDialog({
               </div>
             </fieldset>
           </div>
-          {submitError && <div className="sd-submit-error" role="alert"><AlertCircle size={15} />{submitError}</div>}
+          </form>
+        </div>
+        <footer className="sd-dialog-footer">
+          {submitError && <div className="sd-submit-error" role="alert"><AlertCircle size={15} /><span>{submitError}</span></div>}
           <div className="sd-dialog-actions">
             <button className="sd-secondary-button" type="button" onClick={onClose}>Cancel</button>
-            <button className="sd-primary-button" type="submit" disabled={isSubmitting || scanState === 'loading'}>
+            <button className="sd-primary-button" type="submit" form={formId} disabled={isSubmitting || scanState === 'loading'}>
               {isSubmitting ? <LoaderCircle className="sd-spin" size={16} /> : <Radio size={16} />} {isSubmitting ? 'Starting…' : 'Start monitoring'}
             </button>
           </div>
-          </form>
-        </div>
+        </footer>
       </section>
     </div>
   );

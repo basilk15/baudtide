@@ -13,6 +13,7 @@ type ThemedSelectProps = {
   placeholder: string;
   label: string;
   announceSelection?: boolean;
+  describedBy?: string;
   invalid?: boolean;
   compact?: boolean;
   disabled?: boolean;
@@ -20,7 +21,7 @@ type ThemedSelectProps = {
   onChange: (value: string) => void;
 };
 
-export function ThemedSelect({ value, options, placeholder, label, announceSelection = false, invalid = false, compact = false, disabled = false, menuPlacement = 'bottom', onChange }: ThemedSelectProps) {
+export function ThemedSelect({ value, options, placeholder, label, announceSelection = false, describedBy, invalid = false, compact = false, disabled = false, menuPlacement = 'bottom', onChange }: ThemedSelectProps) {
   const [open, setOpen] = useState(false);
   const selectRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -128,8 +129,8 @@ export function ThemedSelect({ value, options, placeholder, label, announceSelec
   };
 
   return <div className={`sd-themed-select ${compact ? 'is-compact' : ''}`} ref={selectRef}>
-    <button ref={triggerRef} className={`sd-themed-select-trigger ${invalid ? 'is-invalid' : ''}`} type="button" aria-label={triggerLabel} aria-haspopup="listbox" aria-controls={open ? listboxId : undefined} aria-expanded={open} disabled={disabled} onClick={() => open ? closeMenu() : openMenu()} onKeyDown={handleTriggerKeyDown}>
-      <span className={selected ? '' : 'is-placeholder'}>{selected?.label ?? placeholder}</span><ChevronDown size={18} />
+    <button ref={triggerRef} className={`sd-themed-select-trigger ${invalid ? 'is-invalid' : ''}`} type="button" aria-label={triggerLabel} aria-describedby={describedBy} aria-haspopup="listbox" aria-controls={open ? listboxId : undefined} aria-expanded={open} aria-invalid={invalid || undefined} disabled={disabled} onClick={() => open ? closeMenu() : openMenu()} onKeyDown={handleTriggerKeyDown}>
+      <span className={selected ? '' : 'is-placeholder'} title={selected?.label}>{selected?.label ?? placeholder}</span><ChevronDown size={18} />
     </button>
     {open && <div className={`sd-themed-select-options ${menuPlacement === 'top' ? 'opens-up' : ''}`} id={listboxId} role="listbox" aria-label={label}>
       {options.map((option, index) => <button ref={(element) => { optionRefs.current[index] = element; }} type="button" role="option" aria-selected={option.value === value} aria-posinset={index + 1} aria-setsize={options.length} tabIndex={index === activeIndex ? 0 : -1} className={option.value === value ? 'is-selected' : ''} key={option.value} onClick={() => chooseOption(index)} onKeyDown={(event) => handleOptionKeyDown(event, index)}>{option.label}</button>)}

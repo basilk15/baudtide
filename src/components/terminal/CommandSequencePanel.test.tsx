@@ -81,6 +81,92 @@ async function renameDraft(name: string) {
   });
 }
 
+async function chooseFile(contents: Promise<string>, filename = 'procedure.json') {
+  const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(input, 'files', {
+    configurable: true,
+    value: [{ name: filename, size: 1000, text: () => contents }],
+  });
+  await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
+}
+
+it('reviews an imported sequence before saving and leaves other sequences untouched', async () => {
+  saveCommandSequences(identity, [selected]);
+  await render();
+  await selectFirst();
+  const json = JSON.stringify({
+    format: 'baudtide.command-sequence', version: 1,
+    name: 'Calibration', steps: selected.steps.map(({ id, ...step }) => step),
+  });
+  await chooseFile(Promise.resolve(json));
+  expect(host.querySelector('[aria-label="Review imported command sequence"]')).not.toBeNull();
+  expect(document.activeElement).toBe(nameInput());
+  expect(loadCommandSequences(identity)).toEqual([selected]);
+  expect(button('Run sequence').disabled).toBe(true);
+  await click(button('Cancel'));
+  expect(document.activeElement).toBe(button('Import sequence'));
+  expect(loadCommandSequences(identity)).toEqual([selected]);
+  await chooseFile(Promise.resolve(json));
+  await click(button('Save sequence'));
+  const library = loadCommandSequences(identity);
+  expect(library).toHaveLength(2);
+  expect(library[0]).toEqual(selected);
+  expect(library[1]).toMatchObject({ name: 'Calibration', steps: [{ command, expect: '' }] });
+  expect(library[1].id).not.toBe(selected.id);
+  expect(chooser().textContent).toContain('#2');
+  expect(loadCommandSequences(otherIdentity)).toEqual([]);
+  expect(props.onSend).not.toHaveBeenCalled();
+});
+
+it('reports a bad file and discards a pending read after the terminal context changes', async () => {
+  await render();
+  await chooseFile(Promise.resolve('{}'));
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('BaudTide command sequence');
+  expect(nameInput()).toBeNull();
+  let finish!: (json: string) => void;
+  await chooseFile(new Promise(resolve => { finish = resolve; }));
+  await render({ identity: otherIdentity, sessionId: 'session-b' });
+  await act(async () => finish(JSON.stringify({
+    format: 'baudtide.command-sequence', version: 1,
+    name: 'Board A', steps: selected.steps,
+  })));
+  expect(nameInput()).toBeNull();
+  expect(loadCommandSequences(identity)).toEqual([]);
+  expect(loadCommandSequences(otherIdentity)).toEqual([]);
+});
+
+it('preserves imported carriage returns when editing other command text', async () => {
+  await render();
+  await chooseFile(Promise.resolve(JSON.stringify({
+    format: 'baudtide.command-sequence', version: 1,
+    name: 'Multiline',
+    steps: [{ ...selected.steps[0], command: { ...command, payload: 'PING\r\nSTATUS\rLITERAL\\r' } }],
+  })));
+  const input = host.querySelector('textarea')!;
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+  await act(async () => {
+    setValue.call(input, input.value.replace('PING', 'PONG'));
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click(button('Save sequence'));
+  expect(loadCommandSequences(identity)[0]?.steps[0].command.payload).toBe('PONG\r\nSTATUS\rLITERAL\\r');
+});
+
+it('discards a file read that finishes as the panel closes', async () => {
+  await render();
+  let finish!: (json: string) => void;
+  await chooseFile(new Promise(resolve => { finish = resolve; }));
+  const details = host.querySelector('details')!;
+  await act(async () => {
+    details.open = false;
+    finish(JSON.stringify({
+      format: 'baudtide.command-sequence', version: 1,
+      name: 'Pending import', steps: selected.steps,
+    }));
+  });
+  expect(nameInput()).toBeNull();
+});
+
 it('copies every step from the selected ID and saves a separate editable sequence for this device', async () => {
   const original = { ...selected, steps: [
     { ...selected.steps[0], expect: 'PONG', timeoutMs: 1250, delayMs: 250 },

@@ -18,7 +18,7 @@ BaudTide is an open-source Linux desktop app for monitoring ESP32, Arduino, and 
 ## Features
 
 - **Serial monitoring:** port discovery, multiple sessions, tabbed or split terminals, text/hex commands, presets, and repeat sending.
-- **Command sequences:** reusable steps with response checks, timeouts, delays, and capture-linked results.
+- **Command sequences:** reusable steps with response checks, timeouts, delays, and capture-linked results. Use **Export JSON** to share a saved sequence and **Import sequence** to review and save it on another bench.
 - **Telemetry:** JSON, key/value, CSV, and TSV parsing; custom decoder profiles; overlay or separate charts; time windows and recorded replay.
 - **Capture library:** searchable raw logs, favorites, tags, experiment titles and notes, saved filter views, and CSV inventories.
 - **Analysis:** timestamped markers, surrounding serial context, baseline/candidate comparisons, event alignment, interval statistics, acceptance checks, and saved results.
