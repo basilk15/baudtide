@@ -42,6 +42,9 @@
 .bt-event-window label { width: 140px; }
 .bt-event-context-heading { display: flex; justify-content: space-between; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--bt-analysis-rule-soft); font-size: 12px; }
 .bt-event-context-heading > span { color: var(--bt-analysis-muted); }
+.bt-event-copy { padding: 0 16px 8px; }
+.bt-event-copy > p { margin: 0; font-size: 12px; }
+.bt-event-copy-error { color: var(--color-danger); }
 .bt-event-context { position: relative; max-height: 300px; overflow: auto; padding: 8px 0; scrollbar-color: var(--bt-analysis-rule) var(--bt-analysis-bench); }
 .bt-event-context > div { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 12px; padding: 4px 16px; }
 .bt-event-context [data-nearest="true"] { background: var(--bt-analysis-aqua-soft); }

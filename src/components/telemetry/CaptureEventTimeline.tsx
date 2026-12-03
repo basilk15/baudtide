@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, BookmarkPlus, LoaderCircle, TextSearch, ListChecks, X } from 'lucide-react';
 import type { CaptureEvent } from '../../lib/captures/captureEvents';
-import type { CaptureContext } from '../../lib/captures/captureContext';
+import type { CaptureContext, CaptureContextLine } from '../../lib/captures/captureContext';
 import './capture-event-timeline.css';
 
 export type MarkerSource = { capturePath: string; sourceName: string; startMs: number; endMs: number; currentMs: number; live: boolean };
@@ -13,9 +13,20 @@ type Props = {
   onCloseInspection: () => void;
   onSaveMarker: (title: string, note: string, timestampMs: number) => boolean;
 };
+type CopyStatus = 'idle' | 'copying' | 'copied' | 'unavailable' | 'failed';
+const approximateTimingNote = 'This capture has approximate timing. Line positions are estimated from byte offsets.';
 
 function eventTime(timestamp: string) {
   return new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+}
+
+function relativeTime(timestampMs: number, anchor: number) {
+  const offset = timestampMs - anchor;
+  return `${offset >= 0 ? '+' : '−'}${(Math.abs(offset) / 1000).toFixed(3)}s`;
+}
+
+function serialLineText(line: CaptureContextLine) {
+  return `${line.text}${line.shortened ? ' … [line shortened]' : ''}`;
 }
 
 export function CaptureEventTimeline({ events, source, inspection, markerError, busy, onInspect, onCloseInspection, onSaveMarker }: Props) {
@@ -27,6 +38,8 @@ export function CaptureEventTimeline({ events, source, inspection, markerError, 
   const [seconds, setSeconds] = useState('0');
   const [formError, setFormError] = useState('');
   const [shown, setShown] = useState(50);
+  const [copy, setCopy] = useState<{ inspection: EventInspection | null; status: CopyStatus }>({ inspection, status: 'idle' });
+  if (copy.inspection !== inspection) setCopy({ inspection, status: 'idle' });
   const heading = useRef<HTMLHeadingElement>(null);
   const contextView = useRef<HTMLDivElement>(null);
   useEffect(() => { setFormOpen(false); setFormError(''); setShown(50); }, [source?.capturePath]);
@@ -45,6 +58,34 @@ export function CaptureEventTimeline({ events, source, inspection, markerError, 
   }, [inspection?.context]);
   const inspect = (event: CaptureEvent) => onInspect(event, before.trim() ? Number(before) : NaN, after.trim() ? Number(after) : NaN);
   const sortedEvents = [...events].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+  const context = inspection?.context;
+  const lineCount = context && `${context.lines.length} of ${context.matched} lines${context.matched > context.lines.length ? ' · nearest lines shown' : ''}`;
+
+  async function copyExcerpt() {
+    if (!inspection || !context || copy.status === 'copying') return;
+    const request = { inspection, status: 'copying' as const };
+    setCopy(request);
+    // Only the current attempt may update feedback, even when the same event is reloaded.
+    const finish = (status: CopyStatus) => setCopy((current) => current === request ? { inspection, status } : current);
+    try {
+      const clipboard = navigator.clipboard;
+      if (!clipboard?.writeText) {
+        finish('unavailable');
+        return;
+      }
+      const text = [
+        `${inspection.event.label} · ${inspection.event.timestamp}`,
+        lineCount,
+        ...(context.timingMode === 'approximate' ? [approximateTimingNote] : []),
+        '',
+        ...context.lines.map((line) => `${relativeTime(line.timestampMs, anchor)}\t${serialLineText(line)}`),
+      ].join('\n');
+      await clipboard.writeText(text);
+      finish('copied');
+    } catch {
+      finish('failed');
+    }
+  }
 
   return <section className="bt-event-timeline" aria-labelledby="capture-events-heading">
     <header className="bt-event-heading">
@@ -89,11 +130,18 @@ export function CaptureEventTimeline({ events, source, inspection, markerError, 
       </form>
       {inspection.loading && <p className="bt-event-loading" role="status"><LoaderCircle className="sd-spin" size={16} /> Opening capture and reading serial context…</p>}
       {inspection.error && <p className="bt-event-error" role="alert">{inspection.error}</p>}
-      {inspection.context && <>
-        <div className="bt-event-context-heading"><strong>Serial output around event</strong><span>{inspection.context.lines.length} of {inspection.context.matched} lines{inspection.context.matched > inspection.context.lines.length ? ' · nearest lines shown' : ''}</span></div>
-        {inspection.context.timingMode === 'approximate' && <p className="bt-event-timing-note">This capture has approximate timing. Line positions are estimated from byte offsets.</p>}
-        {inspection.context.lines.length ? <div className="bt-event-context" ref={contextView} role="region" aria-label="Serial output around event" tabIndex={0}>{inspection.context.lines.map((line, index) => <div key={index} data-nearest={index === nearestLine}>
-          <time title={new Date(line.timestampMs).toISOString()}>{line.timestampMs >= anchor ? '+' : '−'}{(Math.abs(line.timestampMs - anchor) / 1000).toFixed(3)}s</time><pre>{line.text || ' '}{line.shortened ? ' … [line shortened]' : ''}</pre>
+      {context && <>
+        <div className="bt-event-context-heading"><strong>Serial output around event</strong><span>{lineCount}</span></div>
+        {!inspection.loading && !inspection.error && context.lines.length > 0 && <div className="bt-event-actions bt-event-copy">
+          <button className="sd-secondary-button" type="button" disabled={copy.status === 'copying'} onClick={() => void copyExcerpt()}>Copy serial excerpt</button>
+          <p role="status">{copy.status === 'copied' ? 'Serial excerpt copied.' : ''}</p>
+          {(copy.status === 'unavailable' || copy.status === 'failed') && <p className="bt-event-copy-error" role="alert">
+            {copy.status === 'unavailable' ? 'Clipboard is unavailable.' : 'Could not copy the serial excerpt. Try again.'}
+          </p>}
+        </div>}
+        {context.timingMode === 'approximate' && <p className="bt-event-timing-note">{approximateTimingNote}</p>}
+        {context.lines.length ? <div className="bt-event-context" ref={contextView} role="region" aria-label="Serial output around event" tabIndex={0}>{context.lines.map((line, index) => <div key={index} data-nearest={index === nearestLine}>
+          <time title={new Date(line.timestampMs).toISOString()}>{relativeTime(line.timestampMs, anchor)}</time><pre>{serialLineText(line) || ' '}</pre>
         </div>)}</div> : <p className="bt-event-empty">No serial lines were recorded in this time window. Try a wider window.</p>}
       </>}
     </section>}
