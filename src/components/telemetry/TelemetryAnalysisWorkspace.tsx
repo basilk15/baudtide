@@ -268,6 +268,7 @@ function FieldControl({ field, checked, disabled, onToggle }: {
 }
 
 export type TelemetryAnalysisWorkspaceProps = VisualizeScreenProps & {
+  onBrowseExamples?: () => void;
   requestedEvent?: { event: CaptureEvent; revision: number } | null;
   onRequestedEventHandled?: () => void;
   requestedAnalysis?: { id: string; revision: number } | null;
@@ -284,6 +285,7 @@ export function TelemetryAnalysisWorkspace({
   selectedSessionId,
   onSelectSession,
   onRequestConnection,
+  onBrowseExamples,
   onTelemetryAlert,
   requestedCapturePath,
   requestedAnalysis,
@@ -1560,15 +1562,30 @@ export function TelemetryAnalysisWorkspace({
     ? activeSources.some((source) => source.kind === 'recorded' && source.timingMode === 'recorded') ? 'mixed timing' : 'approximate timing'
     : 'recorded receive timing';
 
+  const needsSource = !activeSources.length && !sourceOptions.length && !availableTerminals.length;
+  const showWorkbench = activeSources.length > 0 || logs.length > 0
+    || Boolean(watchRules.length || historyCount || historyError || historyWriteError || monitorError || watchOperationError || desktopSnapshot.interruption);
+
   return <section ref={pageRef} className="bt-analysis" aria-labelledby="visualize-title">
     <header className="bt-analysis-header">
-      <div><h1 id="visualize-title">Telemetry analysis</h1><span>Choose a terminal or capture to inspect its signals. Other terminals keep collecting data.</span></div>
-      <div className="bt-analysis-add-source">
+      <div><h1 id="visualize-title">Telemetry analysis</h1>{!needsSource && <span>Choose a terminal or capture to inspect its signals. Other terminals keep collecting data.</span>}</div>
+      {sourceOptions.length > 0 && <div className="bt-analysis-add-source">
         <span>Add a saved capture</span>
-        <div><ThemedSelect value={sourceChoice} options={sourceOptions} placeholder={sourceOptions.length ? 'Choose a capture' : 'No saved captures available'} label="Capture to add" disabled={!sourceOptions.length || Boolean(loadingPath) || restoringWorkspace} onChange={setSourceChoice} /><button className="sd-primary-button" type="button" disabled={!sourceChoice || Boolean(loadingPath) || restoringWorkspace} onClick={addChosenSource}>{loadingPath ? <LoaderCircle className="sd-spin" size={16} /> : <Plus size={16} />} Add capture</button></div>
+        <div><ThemedSelect value={sourceChoice} options={sourceOptions} placeholder="Choose a capture" label="Capture to add" disabled={Boolean(loadingPath) || restoringWorkspace} onChange={setSourceChoice} /><button className="sd-primary-button" type="button" disabled={!sourceChoice || Boolean(loadingPath) || restoringWorkspace} onClick={addChosenSource}>{loadingPath ? <LoaderCircle className="sd-spin" size={16} /> : <Plus size={16} />} Add capture</button></div>
         <small>Open terminals appear automatically in current analysis.</small>
-      </div>
+      </div>}
     </header>
+
+    {needsSource && !loadingPath && !restoringWorkspace && <section className="bt-analysis-start" aria-labelledby="analysis-start-title">
+      <h2 id="analysis-start-title">{nativeEnabled ? 'Start with a device or capture' : 'Open BaudTide desktop to visualize telemetry'}</h2>
+      <p>{nativeEnabled
+        ? 'Connect a device to start a live terminal and record a capture, or try an example from Saved logs.'
+        : 'Serial connections and local captures are available in the desktop app. Open Visualize there to inspect a terminal or saved capture.'}</p>
+      {nativeEnabled && <div className="bt-analysis-start-actions">
+        <button className="sd-primary-button" type="button" onClick={onRequestConnection}><Radio size={16} aria-hidden="true" /> Connect a device</button>
+        {onBrowseExamples && <button className="sd-secondary-button" type="button" onClick={onBrowseExamples}>Browse examples</button>}
+      </div>}
+    </section>}
 
     <section className="bt-analysis-presets" aria-label="Saved analysis workspaces">
       <span>Saved analysis</span>
@@ -1616,7 +1633,7 @@ export function TelemetryAnalysisWorkspace({
       }} aria-label={`Add ${source.name} on ${source.detail} to comparison`}><Plus size={14} /><strong>{source.name}</strong><code>{source.detail}</code></button>)}
     </section> : null}
 
-    <div className="bt-analysis-source-ruler" aria-label="Analysis sources">
+    {activeSources.length > 0 && <div className="bt-analysis-source-ruler" aria-label="Analysis sources">
       <div className="bt-analysis-ruler-label">
         <span>Alignment</span>
         <div className="bt-analysis-alignment-options" role="group" aria-label="Timeline alignment">
@@ -1625,7 +1642,7 @@ export function TelemetryAnalysisWorkspace({
         </div>
       </div>
       <div className="bt-analysis-source-track" role="tablist" aria-label="Source to visualize">
-        {activeSources.length ? activeSources.map((source) => {
+        {activeSources.map((source) => {
           const range = analysisSourceRange(source);
           const state = source.kind === 'live' ? source.session.connectionState : 'recorded';
           const selectedCount = displayFields.filter((field) => field.sourceId === source.id && selectedFieldSet.has(field.id)).length;
@@ -1647,9 +1664,9 @@ export function TelemetryAnalysisWorkspace({
             </button>
             <button className="bt-analysis-source-remove" type="button" onClick={() => removeSource(source)} disabled={exporting || restoringWorkspace || Boolean(loadingPath)} aria-label={`Remove ${analysisSourceLabel(source)} from comparison`}><X size={14} /></button>
           </article>;
-        }) : <div className="bt-analysis-source-empty"><FolderOpen size={18} /><span>Add a live session or saved capture to begin.</span></div>}
+        })}
       </div>
-    </div>
+    </div>}
 
     {rangedCapture ? <section className="bt-analysis-capture-range" aria-label="Capture time range">
       <div><strong>Capture range</strong><span>{formatDuration(rangedCapture.selection.start - rangedCapture.index.range.start)}–{formatDuration(rangedCapture.selection.end - rangedCapture.index.range.start)} of {formatDuration(rangedCapture.index.range.end - rangedCapture.index.range.start)} · {rangedCapture.snapshot.acceptedSampleCount.toLocaleString()} readings</span></div>
@@ -1664,7 +1681,7 @@ export function TelemetryAnalysisWorkspace({
       {rangeError && rangeEditorOpen ? <p role="alert">{rangeError}</p> : null}
     </section> : null}
 
-    <div className="bt-analysis-workbench" role="tabpanel" id="visualized-source-panel" aria-labelledby={viewedSource ? `source-tab-${viewedSource.id}` : undefined}>
+    {showWorkbench && <div className="bt-analysis-workbench" role="tabpanel" id="visualized-source-panel" aria-labelledby={viewedSource ? `source-tab-${viewedSource.id}` : undefined}>
       <aside className="bt-analysis-fields" aria-label="Signals by source">
         <header><div><h2>Signals</h2><span>Select up to {MAX_SELECTED_FIELDS} to compare</span></div><strong aria-label={`${visibleSelectedFields.length} of ${MAX_SELECTED_FIELDS} signals selected`}>{visibleSelectedFields.length}<span> / {MAX_SELECTED_FIELDS}</span></strong></header>
         {visibleFields.length > 0 && <div className="bt-analysis-signal-tools"><label><Search size={14} aria-hidden="true" /><input type="search" value={fieldQuery} onChange={(event) => setFieldQuery(event.target.value)} placeholder="Find a signal" aria-label="Find a signal" /></label><button type="button" disabled={!visibleSelectedFields.length} onClick={() => { setFieldsConfigured(true); if (viewedSource) { configuredSources.current.add(viewedSource.id); pendingSelections.current.delete(viewedSource.id); } setSelectedFields((current) => { const next = current.filter((id) => !visibleFields.some((field) => field.id === id)); rememberSignalSelection(next, viewedSource?.id); return next; }); }} aria-label="Clear selected signals">Clear</button></div>}
@@ -1680,7 +1697,6 @@ export function TelemetryAnalysisWorkspace({
             </section>;
           })}
           {fieldQuery.trim() && !visibleFields.some((field) => `${field.sourceName} ${sourcesById.get(field.sourceId)?.name ?? ''} ${field.field.key} ${field.field.unit ?? ''}`.toLowerCase().includes(fieldQuery.trim().toLowerCase())) && <p className="bt-analysis-no-matches">No matching signals. Try a signal name or terminal port.</p>}
-          {!activeSources.length ? <div className="bt-analysis-fields-empty"><Radio size={20} /><strong>No analysis sources</strong><span>Add a connected device or a saved capture above.</span>{!sessions.length ? <button className="sd-secondary-button" type="button" onClick={onRequestConnection}>Connect a device</button> : null}</div> : null}
         </div>
       </aside>
 
@@ -1749,7 +1765,7 @@ export function TelemetryAnalysisWorkspace({
           <div className="bt-analysis-rate"><span>Rate</span><ThemedSelect compact value={String(replayRate)} options={[1, 2, 4, 16].map((rate) => ({ value: String(rate), label: `${rate}×` }))} placeholder="1×" label="Replay rate" onChange={(value) => setReplayRate(Number(value))} /></div>
         </section> : null}
 
-        <TelemetryCharts visible={displayVisible} key={chartResetRevision} samples={combined.samples} fields={combined.fields} gaps={combined.gaps} selectedFieldKeys={combined.selectedChartKeys} windowMs={windowMs} paused={displayPaused || replayPlaying} mode={chartMode} timeline={chartTimeline} markers={chartMarkers} />
+        {activeSources.length > 0 && <TelemetryCharts visible={displayVisible} key={chartResetRevision} samples={combined.samples} fields={combined.fields} gaps={combined.gaps} selectedFieldKeys={combined.selectedChartKeys} windowMs={windowMs} paused={displayPaused || replayPlaying} mode={chartMode} timeline={chartTimeline} markers={chartMarkers} />}
 
         <CaptureComparisonPanel sources={activeSources.filter((source): source is RecordedSource => source.kind === 'recorded').map((source) => ({ path: source.log.path, name: source.name, index: source.index, selection: source.selection, fields: source.snapshot.fields, gaps: source.snapshot.gaps, captureState: logs.find((log) => log.path === source.log.path)?.state ?? 'unknown', indexedState: source.log.state }))}
           captures={logs.map((log) => ({ path: log.path, name: log.sessionName }))} onLoadCapture={async (path) => {
@@ -1775,7 +1791,7 @@ export function TelemetryAnalysisWorkspace({
           <div className="bt-analysis-export"><ThemedSelect compact menuPlacement="top" value={exportFormat} options={[{ value: 'csv', label: 'CSV' }, { value: 'json', label: 'JSON' }]} placeholder="CSV" label="Export format" onChange={(value) => setExportFormat(value as ExportFormat)} /><button className="sd-primary-button" type="button" disabled={exporting || querying || Boolean(loadingPath) || !combined.selectedChartKeys.length || !combined.samples.length} onClick={() => void exportData()}>{exporting ? <LoaderCircle className="sd-spin" size={15} /> : <Download size={15} />} Export selected</button>{exporting ? <button className="sd-secondary-button" type="button" onClick={() => exportAbort.current?.abort()}>Cancel export</button> : null}</div>
         </footer>
       </main>
-    </div>
+    </div>}
     <p className="bt-visualize-notice" role="status" aria-live="polite">{notice}</p>
   </section>;
 }

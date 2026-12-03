@@ -100,6 +100,41 @@ describe('analysis capture-library requests', () => {
     return container.querySelector('[role="tab"][aria-selected="true"]');
   }
 
+  it('offers direct comparison when saved captures exist and no sources are open', async () => {
+    const candidate = { ...capture, path: '/saved/candidate.log', sessionName: 'Candidate capture' };
+    vi.mocked(listNativeSavedLogs).mockResolvedValue([capture, candidate]);
+    await render();
+
+    expect(viewedTab()).toBeNull();
+    const comparison = container.querySelector<HTMLDetailsElement>('details.bt-comparison')!;
+    expect(comparison?.querySelector('summary')?.textContent ?? '').toContain('Compare test runs');
+
+    await act(async () => { comparison.open = true; });
+    for (const [side, log] of [['baseline', capture], ['candidate', candidate]] as const) {
+      const picker = comparison.querySelector<HTMLButtonElement>(`[aria-label="${side} capture"]`)!;
+      expect(picker.disabled).toBe(false);
+      await act(async () => picker.click());
+      const option = [...comparison.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+        .find((button) => button.textContent === log.sessionName)!;
+      await act(async () => option.click());
+      expect(picker.textContent).toContain(log.sessionName);
+    }
+    expect(vi.mocked(analyzeNativeCapture).mock.calls.map(([, log]) => log.path)).toEqual([capture.path, candidate.path]);
+  });
+
+  it.each([
+    [true, 'Start with a device or capture'],
+    [false, 'Open BaudTide desktop to visualize telemetry'],
+  ])('shows only setup guidance for an empty workspace (desktop: %s)', async (nativeEnabled, heading) => {
+    await render({ nativeEnabled });
+
+    const setup = container.querySelector('.bt-analysis-start');
+    expect(setup?.querySelector('h2')?.textContent).toBe(heading);
+    expect(setup?.querySelector('button')?.textContent?.trim()).toBe(nativeEnabled ? 'Connect a device' : undefined);
+    expect(container.querySelector('.bt-analysis-workbench')).toBeNull();
+    expect(container.querySelector('[aria-label="Capture to add"]')).toBeNull();
+  });
+
   it('reopens an indexed capture from Saved Logs as the source for the chart and export', async () => {
     const first = { ...capture, path: '/saved/first.log', fileName: 'first.log', sessionName: 'First capture' };
     const second = { ...capture, path: '/saved/second.log', fileName: 'second.log', sessionName: 'Second capture' };

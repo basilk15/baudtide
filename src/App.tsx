@@ -132,9 +132,11 @@ function previewSessionId() {
 
 function App() {
   const [page, setPage] = useState<SignalDeckPage>('dashboard');
+  const [openCaptureExamples, setOpenCaptureExamples] = useState(false);
   const [isStartupVisible, setStartupVisible] = useState(true);
   const [startupReady, setStartupReady] = useState(false);
   const [isWelcomeVisible, setWelcomeVisible] = useState(true);
+  const visualizeConnectTrigger = useRef<HTMLElement | null>(null);
   const [isConnectionDialogOpen, setConnectionDialogOpen] = useState(false);
   const [connectionDefaults, setConnectionDefaults] = useState<ConnectionDialogDefaults | null>(null);
   const [liveSessions, setLiveSessions] = useState<LiveSessions>({});
@@ -252,6 +254,7 @@ function App() {
     setConnectionDialogOpen(true);
   };
   const navigate = (nextPage: SignalDeckPage) => {
+    setOpenCaptureExamples(false);
     if (nextPage === 'visualize') setVisualizeVisited(true);
     if (nextPage !== page) {
       // Every workspace starts at its own stable origin. Previously the
@@ -261,6 +264,22 @@ function App() {
       setPage(nextPage);
     }
     if (nextPage !== 'dashboard') setWelcomeVisible(false);
+  };
+  const openVisualizeConnection = () => {
+    if (!nativeRecoveryPending && document.activeElement instanceof HTMLElement) {
+      visualizeConnectTrigger.current = document.activeElement;
+    }
+    openConnectionDialog();
+  };
+  const closeConnectionDialog = () => {
+    setConnectionDialogOpen(false);
+    setConnectionDefaults(null);
+    visualizeConnectTrigger.current?.focus({ preventScroll: true });
+    visualizeConnectTrigger.current = null;
+  };
+  const browseCaptureExamples = () => {
+    navigate('logs');
+    setOpenCaptureExamples(true);
   };
   const showHome = () => {
     mainScrollRef.current?.scrollTo({ top: 0, left: 0, behavior: 'auto' });
@@ -456,6 +475,7 @@ function App() {
     };
     setLiveSessions((current) => ({ ...current, [next.id]: next }));
     setSelectedSessionId(next.id);
+    visualizeConnectTrigger.current = null;
     setConnectionDialogOpen(false);
     setPage('sessions');
     publishNotification(nativeRuntime
@@ -995,10 +1015,10 @@ function App() {
       </header>
       <div className="signaldeck-content">
         <div hidden={page !== 'sessions'}><SessionsWorkspace layout={terminalLayout} onLayoutChange={setTerminalLayout} onRestoreWorkspace={setRestoreWorkspace} restoreBusy={Boolean(restoreWorkspace)} workspaceVisible={page === 'sessions'} storageLimit={preferences.storage.storageLimitBytes} logDirectory={preferences.storage.logDirectory} onStorageWarning={(title, detail) => publishNotification({ kind: 'error', title, detail })} onStorageSettings={() => navigate('preferences')} onSavedLogs={() => navigate('logs')} sessions={sessions} selectedSessionId={selectedSessionId} onSelect={setSelectedSessionId} onRequestConnection={openConnectionDialog} onDisconnect={disconnectSession} onReconnect={reconnectSession} onReconnectSetup={(sessionId) => { const session = liveSessionsRef.current[sessionId]; if (session) openReconnectSetup({ port: session.port, baudRate: session.baudRate, sessionName: session.sessionName, settings: session.settings, setupNotice: 'Check the intended device and select its current port before connecting.' }); }} onAutoReconnectChange={setSessionAutoReconnect} onLineEndingChange={setSessionLineEnding} onClose={closeSession} onConnectionStateChange={updateSessionState} onNativeSessionEnded={markNativeSessionEnded} onNativeStorageLimit={markNativeStorageLimit} onNativeSessionStartupFailure={releaseNativeSessionAfterStartupFailure} onMonitorRef={(sessionId, monitor) => { monitorRefs.current[sessionId] = monitor; }} /></div>
-        {visualizeVisited && <div hidden={page !== 'visualize'}><VisualizeScreen requestedEvent={requestedEvent} onRequestedEventHandled={() => setRequestedEvent(null)} workspaceVisible={page === 'visualize'} nativeEnabled={nativeRuntime} sessions={visualizeSessions} selectedSessionId={selectedSessionId} onSelectSession={setSelectedSessionId} onRequestConnection={openConnectionDialog} onTelemetryAlert={(alert) => publishNotification({ kind: 'alert', ...alert })} requestedAnalysis={requestedAnalysis} onRequestedAnalysisRestored={() => setRequestedAnalysis(null)} requestedCapturePath={visualizeCapturePath} onRequestedCaptureOpened={() => setVisualizeCapturePath(null)} /></div>}
+        {visualizeVisited && <div hidden={page !== 'visualize'}><VisualizeScreen requestedEvent={requestedEvent} onRequestedEventHandled={() => setRequestedEvent(null)} workspaceVisible={page === 'visualize'} nativeEnabled={nativeRuntime} sessions={visualizeSessions} selectedSessionId={selectedSessionId} onSelectSession={setSelectedSessionId} onRequestConnection={openVisualizeConnection} onBrowseExamples={browseCaptureExamples} onTelemetryAlert={(alert) => publishNotification({ kind: 'alert', ...alert })} requestedAnalysis={requestedAnalysis} onRequestedAnalysisRestored={() => setRequestedAnalysis(null)} requestedCapturePath={visualizeCapturePath} onRequestedCaptureOpened={() => setVisualizeCapturePath(null)} /></div>}
         {page !== 'sessions' && (page === 'preferences' ? <PreferencesScreen preferences={preferences} theme={theme} nativeEnabled={nativeRuntime} onSave={saveAppPreferences} onThemePreview={previewTheme} onChooseLogDirectory={chooseLogDirectory} />
           : page === 'help' ? <HelpFeedbackPanel nativeEnabled={nativeRuntime} openSessionCount={sessions.length} activeSessionCount={sessions.filter((session) => session.native && session.connectionState === 'connected').length} />
-            : page === 'logs' ? <SavedLogsScreen nativeEnabled={nativeRuntime} activeLogPath={activeLogPath} onRequestConnection={openConnectionDialog} onReconnectWithSettings={openReconnectSetup} onOpenInVisualize={(log) => { setVisualizeCapturePath(log.path); navigate('visualize'); }} />
+            : page === 'logs' ? <SavedLogsScreen initiallyShowExamples={openCaptureExamples} nativeEnabled={nativeRuntime} activeLogPath={activeLogPath} onRequestConnection={openConnectionDialog} onReconnectWithSettings={openReconnectSetup} onOpenInVisualize={(log) => { setVisualizeCapturePath(log.path); navigate('visualize'); }} />
               : page === 'mobile' ? <MobileShareScreen nativeEnabled={nativeRuntime} sessions={sessions.map<MobileShareSession>((session) => ({ id: session.id, sessionName: session.sessionName, port: session.port, native: session.native, connectionState: session.connectionState }))} selectedSessionId={selectedSessionId} onSelectSession={setSelectedSessionId} />
               : page === 'visualize' ? null
               : isWelcomeVisible ? <WelcomeScreen nativeEnabled={nativeRuntime} onConnect={openConnectionDialog} onExplore={() => setWelcomeVisible(false)} />
@@ -1006,7 +1026,7 @@ function App() {
       </div>
     </section>
     {restoreWorkspace && <BenchRestoreDialog workspace={restoreWorkspace} sessions={benchSessions()} scan={nativeRuntime ? listNativeSerialPorts : async () => []} onRestore={restoreBench} onClose={() => { if (!benchRestoreBusy.current) setRestoreWorkspace(null); }} />}
-    <ConnectionDialog isOpen={isConnectionDialogOpen} onClose={() => { setConnectionDialogOpen(false); setConnectionDefaults(null); }} onStartMonitoring={startMonitoring} onScan={nativeRuntime ? listNativeSerialPorts : undefined} initialPort={connectionDefaults?.port} initialBaudRate={connectionDefaults?.baudRate ?? preferences.serial.baudRate} initialSessionName={connectionDefaults?.sessionName} initialSettings={connectionDefaults?.settings} initialSetupNotice={connectionDefaults?.setupNotice} nativeEnabled={nativeRuntime} activePorts={sessions.filter((session) => session.native ? session.nativeSessionOpen : true).map((session) => session.port)} />
+    <ConnectionDialog isOpen={isConnectionDialogOpen} onClose={closeConnectionDialog} onStartMonitoring={startMonitoring} onScan={nativeRuntime ? listNativeSerialPorts : undefined} initialPort={connectionDefaults?.port} initialBaudRate={connectionDefaults?.baudRate ?? preferences.serial.baudRate} initialSessionName={connectionDefaults?.sessionName} initialSettings={connectionDefaults?.settings} initialSetupNotice={connectionDefaults?.setupNotice} nativeEnabled={nativeRuntime} activePorts={sessions.filter((session) => session.native ? session.nativeSessionOpen : true).map((session) => session.port)} />
   </div>;
 }
 

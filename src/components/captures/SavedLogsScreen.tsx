@@ -20,6 +20,7 @@ import { CaptureNotebook } from './CaptureNotebook';
 import { loadCaptureNotebooks, saveCaptureNotebook, removeCaptureNotebook, type CaptureNotebooks } from '../../lib/captures/captureNotebook';
 
 type SavedLogsScreenProps = {
+  initiallyShowExamples?: boolean;
   nativeEnabled: boolean;
   activeLogPath?: string;
   onRequestConnection: () => void;
@@ -104,7 +105,7 @@ async function copyText(value: string) {
   await navigator.clipboard.writeText(value);
 }
 
-export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnection, onReconnectWithSettings, onOpenInVisualize }: SavedLogsScreenProps) {
+export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, activeLogPath, onRequestConnection, onReconnectWithSettings, onOpenInVisualize }: SavedLogsScreenProps) {
   const [notebooks, setNotebooks] = useState<CaptureNotebooks>(() => Object.create(null));
   const [notebookError, setNotebookError] = useState('');
   const [notebookUnavailable, setNotebookUnavailable] = useState(true);
@@ -152,9 +153,10 @@ export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnect
   };
   useEffect(() => { if (nativeEnabled) reloadOrganization(); }, [nativeEnabled]);
   const [bundleBusy, setBundleBusy] = useState(false);
-  const [examplesVisible, setExamplesVisible] = useState(false);
+  const [examplesVisible, setExamplesVisible] = useState(initiallyShowExamples);
   const [importedCapturePath, setImportedCapturePath] = useState('');
   const examplesTrigger = useRef<HTMLButtonElement | null>(null);
+  const examplesHeaderButton = useRef<HTMLButtonElement>(null);
   const [pendingBundles, setPendingBundles] = useState<PendingCaptureBundle[]>([]);
   const [bundleReview, setBundleReview] = useState<{ log: SavedLog; notes: PortableCaptureNote[]; profiles: TelemetryDecoderProfile[]; timing: 'recorded' | 'approximate' } | null>(null);
   const [bundleError, setBundleError] = useState('');
@@ -599,12 +601,12 @@ export function SavedLogsScreen({ nativeEnabled, activeLogPath, onRequestConnect
   return <section className="sd-saved-logs" aria-label="Saved serial logs">
     <header className="sd-saved-logs-header">
       <div><h1>Saved logs</h1><p>Browse and organize local captures. Recording starts with every live terminal.</p></div>
-      <div className="bt-bundle-header-actions"><button className="sd-secondary-button" type="button" disabled={bundleBusy} aria-expanded={examplesVisible} aria-controls="example-capture-gallery" onClick={(event) => { examplesTrigger.current = event.currentTarget; setExamplesVisible(!examplesVisible); }}>Examples</button><button className="sd-primary-button" type="button" disabled={bundleBusy} onClick={() => void importBundle()}><Upload size={16} /> Import bundle</button><button ref={refreshButton} className="sd-secondary-button" type="button" onClick={() => void refresh({ showSpinner: true, rerunSearch: true })} disabled={isRefreshing}><RefreshCw className={isRefreshing ? 'sd-spin' : ''} size={16} /> Refresh</button></div>
+      <div className="bt-bundle-header-actions"><button className="sd-secondary-button" type="button" ref={examplesHeaderButton} disabled={bundleBusy} aria-expanded={examplesVisible} aria-controls="example-capture-gallery" onClick={(event) => { examplesTrigger.current = event.currentTarget; setExamplesVisible(!examplesVisible); }}>Examples</button><button className="sd-primary-button" type="button" disabled={bundleBusy} onClick={() => void importBundle()}><Upload size={16} /> Import bundle</button><button ref={refreshButton} className="sd-secondary-button" type="button" onClick={() => void refresh({ showSpinner: true, rerunSearch: true })} disabled={isRefreshing}><RefreshCw className={isRefreshing ? 'sd-spin' : ''} size={16} /> Refresh</button></div>
     </header>
 
     {organizationError && <div className="bt-capture-organization-error" role="alert"><span>{organizationError}</span><button className="sd-secondary-button" type="button" onClick={reloadOrganization}>Retry organization</button></div>}
 
-    {examplesVisible && <ExampleCaptureGallery busy={bundleBusy} onImport={(id) => void importBundle(id)} onClose={() => { setExamplesVisible(false); examplesTrigger.current?.focus(); }} />}
+    {examplesVisible && <ExampleCaptureGallery busy={bundleBusy} onImport={(id) => void importBundle(id)} onClose={() => { setExamplesVisible(false); (examplesTrigger.current?.isConnected ? examplesTrigger.current : examplesHeaderButton.current)?.focus(); }} />}
     {importedCapturePath && logs.some(log => log.path === importedCapturePath) && <div className="bt-examples-imported" role="status"><Check size={16} /><span>Capture ready to inspect.</span><button className="sd-secondary-button" type="button" onClick={() => { const log = logs.find(item => item.path === importedCapturePath); if (log) onOpenInVisualize(log); }}>Open imported capture</button></div>}
 
     {error && <div className="sd-saved-logs-alert" role="alert"><AlertTriangle size={16} /> {error}</div>}

@@ -42,6 +42,20 @@
   line-height: 1.5;
 }
 
+.bt-analysis-start {
+  margin-bottom: 20px;
+  padding: clamp(20px, 4vw, 40px);
+  border: 1px solid var(--bt-analysis-rule);
+  border-inline-start: 3px solid var(--bt-analysis-aqua);
+  border-radius: 8px;
+  background: var(--bt-analysis-panel);
+}
+
+.bt-analysis-start h2 { margin: 0; font-size: 22px; line-height: 1.25; }
+.bt-analysis-start p { max-width: 57ch; margin: 8px 0 0; color: var(--bt-analysis-soft); font-size: 14px; line-height: 1.55; }
+.bt-analysis-start-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+.bt-analysis-start-actions button:focus-visible { outline: 2px solid var(--bt-analysis-ink); outline-offset: 3px; }
+
 .bt-analysis-add-source {
   display: grid;
   flex: 0 1 520px;
@@ -191,7 +205,6 @@
 .bt-analysis-source-remove { display: grid; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--bt-analysis-muted); place-items: center; cursor: pointer; }
 .bt-analysis-source-remove:hover { background: var(--bt-analysis-raised); color: var(--bt-analysis-ink); }
 .bt-analysis-source-remove:focus-visible { outline: 2px solid var(--bt-analysis-aqua); outline-offset: 1px; }
-.bt-analysis-source-empty { display: flex; align-items: center; gap: 9px; padding: 16px 18px; color: var(--bt-analysis-muted); font-size: 13px; }
 
 @media (max-width: 1000px) {
   .bt-analysis-source-ruler { flex-direction: column; }
@@ -329,21 +342,6 @@
 .bt-analysis-field-value strong { color: var(--bt-analysis-soft); font: 400 14px/1.35 var(--font-data); font-variant-numeric: tabular-nums; }
 .bt-analysis-field.is-selected .bt-analysis-field-value strong { color: var(--bt-analysis-ink); }
 .bt-analysis-field-value small { color: var(--bt-analysis-muted); font: 400 12px/1.35 var(--font-body); }
-
-.bt-analysis-fields-empty {
-  display: grid;
-  min-height: 310px;
-  place-content: center;
-  justify-items: center;
-  gap: 8px;
-  padding: 24px;
-  color: var(--bt-analysis-muted);
-  text-align: center;
-}
-
-.bt-analysis-fields-empty strong { color: var(--bt-analysis-soft); font-size: var(--text-sm); line-height: 1.3; }
-.bt-analysis-fields-empty span { max-width: 30ch; font-size: var(--text-xs); line-height: 1.5; }
-.bt-analysis-fields-empty button { margin-top: 6px; }
 
 .bt-analysis-canvas { display: flex; min-width: 0; min-height: 620px; flex-direction: column; container-type: inline-size; background: var(--bt-analysis-bench); }
 
