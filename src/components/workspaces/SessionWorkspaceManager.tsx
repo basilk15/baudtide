@@ -180,14 +180,18 @@ export function SessionWorkspaceManager({ layout, sessions, selectedSessionId, o
     }
   };
 
-  return <div className="bt-workspace-manager" aria-label="Saved terminal workspaces">
+  if (!sessions.length && !workspaces.length && !status) return null;
+
+  return <div className="bt-workspace-manager" role="group" aria-label="Saved terminal workspaces">
     <div className="bt-workspace-manager-controls">
       <button className="bt-workspace-save" type="button" disabled={!sessions.length} onClick={() => { setSaving((current) => !current); setRenaming(false); setUpdating(false); setDraftName(''); setAnalyses(loadAnalysisWorkspaces().workspaces); setAnalysisId(loadAnalysisWorkspaces().activeId ?? ''); }}><BookmarkPlus size={14} /> Save workspace</button>
-      <div className="bt-workspace-picker"><ThemedSelect compact label="Open saved workspace" value={activeWorkspaceId} placeholder="Saved workspaces" options={workspaceOptions} onChange={handleWorkspaceChange} /></div>
-      <button type="button" className="bt-workspace-save" disabled={!activeWorkspace?.connections || restoreBusy} title={activeWorkspace?.connections ? 'Review devices and restore this bench setup' : 'Update this legacy layout to save its connections'} onClick={() => activeWorkspace && onRestore(activeWorkspace)}>Restore setup</button>
-      <button type="button" className="bt-workspace-save" disabled={!activeWorkspace || !sessions.length || restoreBusy} onClick={() => { if (!activeWorkspace) return; setUpdating(true); setSaving(true); setRenaming(false); setDraftName(activeWorkspace.name); setAnalysisId(activeWorkspace.analysisWorkspaceId ?? ''); setAnalyses(loadAnalysisWorkspaces().workspaces); }}>Update setup</button>
-      <button type="button" className="bt-workspace-icon" disabled={!activeWorkspace} onClick={() => { if (!activeWorkspace) return; setSaving(false); setRenaming(true); setDraftName(activeWorkspace.name); }} aria-label="Rename saved workspace" title="Rename saved workspace"><Pencil size={13} /></button>
-      <button type="button" className="bt-workspace-icon bt-workspace-delete" disabled={!activeWorkspace} onClick={removeWorkspace} aria-label="Delete saved workspace" title="Delete saved workspace"><Trash2 size={13} /></button>
+      {workspaces.length > 0 && <div className="bt-workspace-picker"><ThemedSelect compact label="Open saved workspace" value={activeWorkspaceId} placeholder="Saved workspaces" options={workspaceOptions} onChange={handleWorkspaceChange} /></div>}
+      {activeWorkspace && <>
+        <button type="button" className="bt-workspace-save" disabled={!activeWorkspace.connections || restoreBusy} title={activeWorkspace.connections ? 'Review devices and restore this bench setup' : 'Update this legacy layout to save its connections'} onClick={() => onRestore(activeWorkspace)}>Restore setup</button>
+        <button type="button" className="bt-workspace-save" disabled={!sessions.length || restoreBusy} onClick={() => { setUpdating(true); setSaving(true); setRenaming(false); setDraftName(activeWorkspace.name); setAnalysisId(activeWorkspace.analysisWorkspaceId ?? ''); setAnalyses(loadAnalysisWorkspaces().workspaces); }}>Update setup</button>
+        <button type="button" className="bt-workspace-icon" onClick={() => { setSaving(false); setRenaming(true); setDraftName(activeWorkspace.name); }} aria-label="Rename saved workspace" title="Rename saved workspace"><Pencil size={13} /></button>
+        <button type="button" className="bt-workspace-icon bt-workspace-delete" onClick={removeWorkspace} aria-label="Delete saved workspace" title="Delete saved workspace"><Trash2 size={13} /></button>
+      </>}
     </div>
     {(isSaving || isRenaming) && <form className="bt-workspace-name-form" onSubmit={(event) => { event.preventDefault(); if (isSaving) saveWorkspace(); else renameWorkspace(); }}><label htmlFor="workspace-name">{isSaving ? updating ? 'Update setup' : 'Workspace name' : 'New name'}</label><input id="workspace-name" autoFocus value={draftName} maxLength={80} placeholder={isSaving ? 'e.g. Bench bring-up' : 'Workspace name'} onChange={(event) => setDraftName(event.target.value)} />{isSaving && <ThemedSelect compact label="Analysis to restore with setup" value={analysisId} placeholder="No linked analysis" options={[{ value: '', label: 'No linked analysis' }, ...analyses.map((analysis) => ({ value: analysis.id, label: analysis.name }))]} onChange={setAnalysisId} />}<button type="submit">{isSaving ? 'Save' : 'Rename'}</button><button type="button" className="bt-workspace-cancel" onClick={() => { setSaving(false); setRenaming(false); setDraftName(''); }} aria-label="Cancel"><X size={13} /></button></form>}
     {status && <p className="bt-workspace-status" role="status"><FolderOpen size={13} /> {status}</p>}

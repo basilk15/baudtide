@@ -265,6 +265,7 @@ export function ConnectionDialog({
     }
   };
 
+  const showManualPort = !nativeEnabled || manualPort;
   const scanNotice = {
     idle: null,
     loading: <div className="sd-scan-notice loading"><LoaderCircle className="sd-spin" size={16} /> Looking for connected serial ports…</div>,
@@ -291,8 +292,8 @@ export function ConnectionDialog({
             <div className="sd-dialog-icon"><Radio size={21} /></div>
             <button ref={closeButtonRef} className="sd-dialog-close" type="button" onClick={onClose} aria-label="Close connection dialog"><X size={18} /></button>
           </div>
-          <h2 id={titleId}>Connect a device</h2>
-          <p id={descriptionId} className="sd-dialog-subtitle">{nativeEnabled ? 'Choose a port and name the session. BaudTide will open it and start a raw local log immediately.' : 'Choose a port, name the session, and start monitoring. This browser preview does not open devices.'}</p>
+          <h2 id={titleId}>{nativeEnabled ? 'Connect a device' : 'Preview terminal setup'}</h2>
+          <p id={descriptionId} className="sd-dialog-subtitle">{nativeEnabled ? 'Choose a port and name the session. BaudTide will open it and start a raw local log immediately.' : 'Enter a port path and name the session to preview a terminal. Use the desktop app to connect hardware.'}</p>
           {initialSetupNotice && <p className="sd-dialog-setup-notice" role="status">{initialSetupNotice}</p>}
 
           <form id={formId} onSubmit={submit} noValidate>
@@ -315,21 +316,21 @@ export function ConnectionDialog({
               })}
             </ul>
           </section>}
-          <div className="sd-dialog-scan-row">
+          {nativeEnabled && <div className="sd-dialog-scan-row">
             <span>Available ports</span>
             <button data-scan-again className="sd-link-button" type="button" onClick={scanPorts} disabled={scanState === 'loading'}>
               {scanState === 'loading' ? <LoaderCircle className="sd-spin" size={14} /> : <RefreshCw size={14} />} Scan again
             </button>
-          </div>
-          {scanNotice}
+          </div>}
+          {nativeEnabled && scanNotice}
 
           <div className="sd-form-grid">
-            <div className="sd-form-field sd-full-width"><span>Port</span>
+            {nativeEnabled && <div className="sd-form-field sd-full-width"><span>Port</span>
               <ThemedSelect label="Serial port" value={manualPort ? '__manual__' : port} placeholder="Enter a port path manually…" invalid={Boolean(errors.port) && !manualPort} describedBy={errors.port && !manualPort ? portErrorId : undefined} onChange={(value) => value === '__manual__' ? (scanGuard.current.choose(), setManualPort(true)) : selectPort(value)} options={[...(port && !manualPort && !ports.some((item) => item.path === port) ? [{ value: port, label: `${port} · not currently detected` }] : []), ...ports.map((item) => ({ value: item.path, label: `${item.path}${item.label ? ` · ${item.label}` : ''}` })), { value: '__manual__', label: 'Enter a port path manually…' }]} />
               {!manualPort && errors.port && <small id={portErrorId} className="sd-field-error">{errors.port}</small>}
-            </div>
-            {manualPort && <div className="sd-form-field sd-full-width">
-              <label htmlFor={`${formId}-port`}>Manual port path</label>
+            </div>}
+            {showManualPort && <div className="sd-form-field sd-full-width">
+              <label htmlFor={`${formId}-port`}>{nativeEnabled ? 'Manual port path' : 'Port path'}</label>
               <input id={`${formId}-port`} className="sd-port-path-input" autoComplete="off" value={port} onChange={(event) => { scanGuard.current.choose(); updatePort(event.target.value); setErrors((current) => ({ ...current, port: undefined })); }} placeholder="e.g. /dev/ttyUSB0" aria-invalid={Boolean(errors.port)} aria-describedby={errors.port ? portErrorId : undefined} />
               {errors.port && <small id={portErrorId} className="sd-field-error">{errors.port}</small>}
             </div>}
@@ -372,7 +373,7 @@ export function ConnectionDialog({
           <div className="sd-dialog-actions">
             <button className="sd-secondary-button" type="button" onClick={onClose}>Cancel</button>
             <button className="sd-primary-button" type="submit" form={formId} disabled={isSubmitting || scanState === 'loading'}>
-              {isSubmitting ? <LoaderCircle className="sd-spin" size={16} /> : <Radio size={16} />} {isSubmitting ? 'Starting…' : 'Start monitoring'}
+              {isSubmitting ? <LoaderCircle className="sd-spin" size={16} /> : <Radio size={16} />} {isSubmitting ? 'Starting…' : nativeEnabled ? 'Start monitoring' : 'Open preview terminal'}
             </button>
           </div>
         </footer>

@@ -136,7 +136,7 @@ function App() {
   const [isStartupVisible, setStartupVisible] = useState(true);
   const [startupReady, setStartupReady] = useState(false);
   const [isWelcomeVisible, setWelcomeVisible] = useState(true);
-  const visualizeConnectTrigger = useRef<HTMLElement | null>(null);
+  const connectionTrigger = useRef<HTMLElement | null>(null);
   const [isConnectionDialogOpen, setConnectionDialogOpen] = useState(false);
   const [connectionDefaults, setConnectionDefaults] = useState<ConnectionDialogDefaults | null>(null);
   const [liveSessions, setLiveSessions] = useState<LiveSessions>({});
@@ -161,7 +161,7 @@ function App() {
   // render scheduler before a wheel gesture becomes visible.
   const zoomRef = useRef(1);
   const shellRef = useRef<HTMLDivElement>(null);
-  const mainScrollRef = useRef<HTMLElement>(null);
+  const mainScrollRef = useRef<HTMLDivElement>(null);
   const monitorRefs = useRef<Record<string, LiveMonitorHandle | null>>({});
   const autoReconnectTimers = useRef<Record<string, AutoReconnectTimer>>({});
   const autoReconnectAttempts = useRef<Record<string, number>>({});
@@ -233,6 +233,7 @@ function App() {
       });
       return;
     }
+    connectionTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setConnectionDefaults(port ? {
       port: port.path,
       baudRate: preferences.serial.baudRate,
@@ -250,6 +251,7 @@ function App() {
       });
       return;
     }
+    connectionTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setConnectionDefaults(defaults);
     setConnectionDialogOpen(true);
   };
@@ -265,17 +267,11 @@ function App() {
     }
     if (nextPage !== 'dashboard') setWelcomeVisible(false);
   };
-  const openVisualizeConnection = () => {
-    if (!nativeRecoveryPending && document.activeElement instanceof HTMLElement) {
-      visualizeConnectTrigger.current = document.activeElement;
-    }
-    openConnectionDialog();
-  };
   const closeConnectionDialog = () => {
     setConnectionDialogOpen(false);
     setConnectionDefaults(null);
-    visualizeConnectTrigger.current?.focus({ preventScroll: true });
-    visualizeConnectTrigger.current = null;
+    connectionTrigger.current?.focus({ preventScroll: true });
+    connectionTrigger.current = null;
   };
   const browseCaptureExamples = () => {
     navigate('logs');
@@ -475,7 +471,7 @@ function App() {
     };
     setLiveSessions((current) => ({ ...current, [next.id]: next }));
     setSelectedSessionId(next.id);
-    visualizeConnectTrigger.current = null;
+    connectionTrigger.current = null;
     setConnectionDialogOpen(false);
     setPage('sessions');
     publishNotification(nativeRuntime
@@ -1002,10 +998,11 @@ function App() {
   const closeStartup = useCallback(() => setStartupVisible(false), []);
   if (isStartupVisible) return <AppStartupScreen ready={startupReady} onComplete={closeStartup} />;
   return <div ref={shellRef} className={`signaldeck-shell theme-${theme} zoom-${Math.round(zoomRef.current * 100)}`} style={{ zoom: zoomRef.current }}>
+    <a className="sd-skip-link" href="#workspace-content">Skip to workspace</a>
     <SidebarNavigation activePage={page} onNavigate={navigate} onHome={showHome} onPreferences={() => navigate('preferences')} onHelp={() => navigate('help')} />
-    <section ref={mainScrollRef} className="signaldeck-main">
+    <div ref={mainScrollRef} className="signaldeck-main">
       <header className="signaldeck-topbar">
-        <div className="sd-mobile-brand" aria-label="BaudTide">
+        <div className="sd-mobile-brand" role="img" aria-label="BaudTide">
           <img src={baudTideMark} alt="" />
           <span>baud<span>tide</span></span>
         </div>
@@ -1013,18 +1010,18 @@ function App() {
         <div className={`signaldeck-preview-label ${nativeRuntime ? 'native' : ''}`}>{nativeRuntime ? 'Desktop mode · serial backend ready' : 'Browser preview · no serial backend'}</div>
         <div className="signaldeck-topbar-actions"><CommandPalette actions={commandActions} onAction={runCommand} /><TopThemeToggle theme={theme} onThemeChange={saveHeaderTheme} /><NotificationsPanel onInspectEvent={inspectCaptureEvent} notifications={notifications} onMarkRead={markRead} onMarkAllRead={markAllRead} /><WorkspaceProfileMenu onPreferences={() => navigate('preferences')} /></div>
       </header>
-      <div className="signaldeck-content">
+      <main id="workspace-content" className="signaldeck-content" tabIndex={-1}>
         <div hidden={page !== 'sessions'}><SessionsWorkspace layout={terminalLayout} onLayoutChange={setTerminalLayout} onRestoreWorkspace={setRestoreWorkspace} restoreBusy={Boolean(restoreWorkspace)} workspaceVisible={page === 'sessions'} storageLimit={preferences.storage.storageLimitBytes} logDirectory={preferences.storage.logDirectory} onStorageWarning={(title, detail) => publishNotification({ kind: 'error', title, detail })} onStorageSettings={() => navigate('preferences')} onSavedLogs={() => navigate('logs')} sessions={sessions} selectedSessionId={selectedSessionId} onSelect={setSelectedSessionId} onRequestConnection={openConnectionDialog} onDisconnect={disconnectSession} onReconnect={reconnectSession} onReconnectSetup={(sessionId) => { const session = liveSessionsRef.current[sessionId]; if (session) openReconnectSetup({ port: session.port, baudRate: session.baudRate, sessionName: session.sessionName, settings: session.settings, setupNotice: 'Check the intended device and select its current port before connecting.' }); }} onAutoReconnectChange={setSessionAutoReconnect} onLineEndingChange={setSessionLineEnding} onClose={closeSession} onConnectionStateChange={updateSessionState} onNativeSessionEnded={markNativeSessionEnded} onNativeStorageLimit={markNativeStorageLimit} onNativeSessionStartupFailure={releaseNativeSessionAfterStartupFailure} onMonitorRef={(sessionId, monitor) => { monitorRefs.current[sessionId] = monitor; }} /></div>
-        {visualizeVisited && <div hidden={page !== 'visualize'}><VisualizeScreen requestedEvent={requestedEvent} onRequestedEventHandled={() => setRequestedEvent(null)} workspaceVisible={page === 'visualize'} nativeEnabled={nativeRuntime} sessions={visualizeSessions} selectedSessionId={selectedSessionId} onSelectSession={setSelectedSessionId} onRequestConnection={openVisualizeConnection} onBrowseExamples={browseCaptureExamples} onTelemetryAlert={(alert) => publishNotification({ kind: 'alert', ...alert })} requestedAnalysis={requestedAnalysis} onRequestedAnalysisRestored={() => setRequestedAnalysis(null)} requestedCapturePath={visualizeCapturePath} onRequestedCaptureOpened={() => setVisualizeCapturePath(null)} /></div>}
+        {visualizeVisited && <div hidden={page !== 'visualize'}><VisualizeScreen requestedEvent={requestedEvent} onRequestedEventHandled={() => setRequestedEvent(null)} workspaceVisible={page === 'visualize'} nativeEnabled={nativeRuntime} sessions={visualizeSessions} selectedSessionId={selectedSessionId} onSelectSession={setSelectedSessionId} onRequestConnection={openConnectionDialog} onBrowseExamples={browseCaptureExamples} onTelemetryAlert={(alert) => publishNotification({ kind: 'alert', ...alert })} requestedAnalysis={requestedAnalysis} onRequestedAnalysisRestored={() => setRequestedAnalysis(null)} requestedCapturePath={visualizeCapturePath} onRequestedCaptureOpened={() => setVisualizeCapturePath(null)} /></div>}
         {page !== 'sessions' && (page === 'preferences' ? <PreferencesScreen preferences={preferences} theme={theme} nativeEnabled={nativeRuntime} onSave={saveAppPreferences} onThemePreview={previewTheme} onChooseLogDirectory={chooseLogDirectory} />
           : page === 'help' ? <HelpFeedbackPanel nativeEnabled={nativeRuntime} openSessionCount={sessions.length} activeSessionCount={sessions.filter((session) => session.native && session.connectionState === 'connected').length} />
             : page === 'logs' ? <SavedLogsScreen initiallyShowExamples={openCaptureExamples} nativeEnabled={nativeRuntime} activeLogPath={activeLogPath} onRequestConnection={openConnectionDialog} onReconnectWithSettings={openReconnectSetup} onOpenInVisualize={(log) => { setVisualizeCapturePath(log.path); navigate('visualize'); }} />
               : page === 'mobile' ? <MobileShareScreen nativeEnabled={nativeRuntime} sessions={sessions.map<MobileShareSession>((session) => ({ id: session.id, sessionName: session.sessionName, port: session.port, native: session.native, connectionState: session.connectionState }))} selectedSessionId={selectedSessionId} onSelectSession={setSelectedSessionId} />
               : page === 'visualize' ? null
-              : isWelcomeVisible ? <WelcomeScreen nativeEnabled={nativeRuntime} onConnect={openConnectionDialog} onExplore={() => setWelcomeVisible(false)} />
+              : isWelcomeVisible ? <WelcomeScreen nativeEnabled={nativeRuntime} onConnect={openConnectionDialog} onExplore={() => setWelcomeVisible(false)} onBrowseExamples={browseCaptureExamples} />
                 : <PortDiscoveryDashboard nativeEnabled={nativeRuntime} onScan={listNativeSerialPorts} onConnect={openConnectionDialog} onRequestConnection={openConnectionDialog} />)}
-      </div>
-    </section>
+      </main>
+    </div>
     {restoreWorkspace && <BenchRestoreDialog workspace={restoreWorkspace} sessions={benchSessions()} scan={nativeRuntime ? listNativeSerialPorts : async () => []} onRestore={restoreBench} onClose={() => { if (!benchRestoreBusy.current) setRestoreWorkspace(null); }} />}
     <ConnectionDialog isOpen={isConnectionDialogOpen} onClose={closeConnectionDialog} onStartMonitoring={startMonitoring} onScan={nativeRuntime ? listNativeSerialPorts : undefined} initialPort={connectionDefaults?.port} initialBaudRate={connectionDefaults?.baudRate ?? preferences.serial.baudRate} initialSessionName={connectionDefaults?.sessionName} initialSettings={connectionDefaults?.settings} initialSetupNotice={connectionDefaults?.setupNotice} nativeEnabled={nativeRuntime} activePorts={sessions.filter((session) => session.native ? session.nativeSessionOpen : true).map((session) => session.port)} />
   </div>;
@@ -1088,16 +1085,39 @@ function SessionsWorkspace({ onStorageWarning, storageLimit, logDirectory, onSto
   };
 
   return <section ref={workspaceRef} className="sd-sessions-workspace" aria-label="Live terminal workspace">
-    <header className="sd-sessions-workspace-header"><div><h1>Live terminal</h1><span>{activeView === 'tiled' ? 'Compare active serial monitors side by side.' : 'Run independent serial monitors in separate terminal tabs.'}</span></div><div className="sd-sessions-workspace-actions">{showViewControl && <div className="sd-session-view-switch" role="group" aria-label="Terminal layout"><button type="button" className={view === 'tabs' ? 'is-selected' : ''} aria-pressed={view === 'tabs'} onClick={() => setView('tabs')}>Tabs</button><button type="button" className={view === 'tiled' ? 'is-selected' : ''} aria-pressed={view === 'tiled'} onClick={() => setView('tiled')}>Tiled</button></div>}<SessionWorkspaceManager layout={view} sessions={sessions.map((session) => ({ id: session.id, identity: session.workspaceIdentity, legacyIdentity: session.legacyWorkspaceIdentity, preset: {
-        identity: session.workspaceIdentity, port: session.port, baudRate: session.baudRate, sessionName: session.sessionName, settings: session.settings,
-        deviceIdentity: session.deviceIdentity, lineEnding: session.lineEnding, displayEncoding: session.displayEncoding, showTimestamps: session.showTimestamps,
-        reconnectWhenDeviceReturns: session.reconnectWhenDeviceReturns, decoder: liveTelemetryStore.getSnapshot(session.uiKey).decoderProfile,
-      } satisfies BenchConnectionPreset }))} selectedSessionId={selectedSessionId} onApply={applySavedWorkspace} onRestore={onRestoreWorkspace} restoreBusy={restoreBusy} /><span className="sd-session-count"><i className={activeCount ? 'is-active' : ''} /> {activeCount} active</span><button ref={newTerminalButtonRef} className="sd-primary-button" type="button" onClick={onRequestConnection}><Radio size={16} /> New terminal</button></div></header>
+    <header className="sd-sessions-workspace-header">
+      <div><h1>Live terminal</h1><span>Read serial output and send commands to connected devices.</span></div>
+      {sessions.length > 0 && <div className="sd-sessions-workspace-actions">
+        {showViewControl && <div className="sd-session-view-switch" role="group" aria-label="Terminal layout">
+          <button type="button" className={view === 'tabs' ? 'is-selected' : ''} aria-pressed={view === 'tabs'} onClick={() => setView('tabs')}>Tabs</button>
+          <button type="button" className={view === 'tiled' ? 'is-selected' : ''} aria-pressed={view === 'tiled'} onClick={() => setView('tiled')}>Tiled</button>
+        </div>}
+        <span className="sd-session-count"><i className={activeCount ? 'is-active' : ''} /> {activeCount} active</span>
+        <button ref={newTerminalButtonRef} className="sd-primary-button" type="button" onClick={onRequestConnection}><Radio size={16} /> New terminal</button>
+      </div>}
+      <SessionWorkspaceManager layout={view} sessions={sessions.map((session) => ({
+        id: session.id, identity: session.workspaceIdentity, legacyIdentity: session.legacyWorkspaceIdentity,
+        preset: {
+          identity: session.workspaceIdentity, port: session.port, baudRate: session.baudRate, sessionName: session.sessionName, settings: session.settings,
+          deviceIdentity: session.deviceIdentity, lineEnding: session.lineEnding, displayEncoding: session.displayEncoding, showTimestamps: session.showTimestamps,
+          reconnectWhenDeviceReturns: session.reconnectWhenDeviceReturns, decoder: liveTelemetryStore.getSnapshot(session.uiKey).decoderProfile,
+        } satisfies BenchConnectionPreset,
+      }))} selectedSessionId={selectedSessionId} onApply={applySavedWorkspace} onRestore={onRestoreWorkspace} restoreBusy={restoreBusy} />
+    </header>
     <CaptureStorageBanner onWarning={onStorageWarning} nativeEnabled={nativeRuntime} limit={storageLimit} directory={logDirectory} stoppedCount={sessions.filter((session) => session.autoReconnectBlockedReason === 'storage-limit').length} onSettings={onStorageSettings} onLogs={onSavedLogs} onRetry={async () => { const failures: string[] = []; for (const session of sessions.filter((s) => s.autoReconnectBlockedReason === 'storage-limit')) { try { await onReconnect(session.id); } catch (error) { failures.push(`${session.sessionName}: ${error instanceof Error ? error.message : String(error)}`); } } if (failures.length) throw new Error(failures.join(' · ')); }} />
-    {!sessions.length && <article className="sd-sessions-empty-panel"><div className="sd-sessions-empty-icon" aria-hidden="true"><TerminalSquare size={24} /></div><div><h2>Connect your first device</h2><p>Open a serial port to watch incoming data, send commands, and record a local capture.</p></div><button className="sd-primary-button" type="button" onClick={onRequestConnection}><Radio size={16} /> Connect a device</button></article>}
+    {!sessions.length && <article className="sd-sessions-empty-panel">
+      <div className="sd-sessions-empty-icon" aria-hidden="true"><TerminalSquare size={24} /></div>
+      <div>
+        <h2>{nativeRuntime ? 'Connect your first device' : 'Try a terminal in the browser'}</h2>
+        <p>{nativeRuntime ? 'Choose a serial port to start monitoring and record a local capture.' : 'Explore terminal setup here. Open the desktop app to read and record a serial stream.'}</p>
+      </div>
+      <button ref={newTerminalButtonRef} className="sd-primary-button" type="button" onClick={onRequestConnection}><Radio size={16} /> New terminal</button>
+    </article>}
     {sessions.length > 0 && <>
-      <div className="sd-session-tabs" role={activeView === 'tabs' ? 'tablist' : 'list'} aria-label={activeView === 'tabs' ? 'Open serial terminals' : 'Open serial terminals; select one for terminal actions'}>
-        {sessions.map((session, index) => <div className={`sd-session-tab ${session.id === selectedSessionId ? 'is-selected' : ''}`} role={activeView === 'tiled' ? 'listitem' : undefined} key={session.id}>
+      <div className="sd-session-tabs" role={activeView === 'tiled' ? 'list' : undefined} aria-label={activeView === 'tiled' ? 'Open serial terminals; select one for terminal actions' : undefined}>
+        {activeView === 'tabs' && <div className="sd-tablist" role="tablist" aria-label="Open serial terminals"
+          aria-owns={sessions.map((session) => `tab-${session.uiKey}`).join(' ')} />}
+        {sessions.map((session, index) => <div className={`sd-session-tab ${session.id === selectedSessionId ? 'is-selected' : ''}`} role={activeView === 'tiled' ? 'listitem' : 'presentation'} key={session.id}>
           <button role={activeView === 'tabs' ? 'tab' : undefined} type="button" tabIndex={activeView === 'tabs' ? (session.id === selectedSessionId ? 0 : -1) : undefined} aria-selected={activeView === 'tabs' ? session.id === selectedSessionId : undefined} aria-pressed={activeView === 'tiled' ? session.id === selectedSessionId : undefined} aria-controls={activeView === 'tabs' ? `monitor-${session.uiKey}` : undefined} id={activeView === 'tabs' ? `tab-${session.uiKey}` : undefined} onClick={() => selectSession(session.id)} onKeyDown={(event) => { if (activeView !== 'tabs' || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const nextIndex = event.key === 'Home' ? 0 : event.key === 'End' ? sessions.length - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + sessions.length) % sessions.length; const next = sessions[nextIndex]; selectSession(next.id); requestAnimationFrame(() => document.getElementById(`tab-${next.uiKey}`)?.focus()); }}><i className={session.connectionState} /><span><strong>{session.sessionName}</strong><small>{session.port} · {session.connectionState}</small></span></button>
           <button className="sd-session-tab-close" type="button" onClick={() => void closeFromTab(session.id)} aria-label={`Close ${session.sessionName}`} title="Close terminal"><X size={14} /></button>
         </div>)}

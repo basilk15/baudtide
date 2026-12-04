@@ -56,7 +56,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
-  gap: var(--space-xl);
+  gap: var(--space-md) var(--space-lg);
   margin-bottom: 0;
   padding-bottom: var(--space-lg);
   border-bottom: 1px solid var(--color-border-subtle);
@@ -80,6 +80,7 @@
 
 .signaldeck-shell .sd-sessions-workspace-actions {
   align-items: center;
+  flex-wrap: wrap;
   gap: var(--space-sm);
 }
 
@@ -93,6 +94,7 @@
 }
 
 .signaldeck-shell .bt-workspace-manager {
+  grid-column: 1 / -1;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -673,6 +675,19 @@
   min-height: 44px;
 }
 
+@media (max-width: 960px) {
+  .signaldeck-shell .sd-sessions-workspace-header {
+    grid-template-columns: 1fr;
+    align-items: start;
+    gap: var(--space-md);
+  }
+
+  .signaldeck-shell .sd-sessions-workspace-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
+
 @media (max-width: 760px) {
   html,
   body,
@@ -698,17 +713,6 @@
     border-radius: var(--radius-control);
     background: var(--color-surface);
     color: var(--color-ink-soft);
-  }
-
-  .signaldeck-shell .sd-sessions-workspace-header {
-    grid-template-columns: 1fr;
-    align-items: start;
-    gap: var(--space-md);
-  }
-
-  .signaldeck-shell .sd-sessions-workspace-actions {
-    width: 100%;
-    justify-content: flex-start;
   }
 
   .signaldeck-shell .sd-monitor .sd-monitor-header {
@@ -914,25 +918,4 @@
 .signaldeck-shell .sd-monitor .sd-terminal-controls .sd-monitor-secondary:disabled {
   opacity: 0.5;
   cursor: not-allowed;
-}
-
-/* Bench actions need their own row before they squeeze the workspace heading. */
-@media (max-width: 1600px) {
-  .signaldeck-shell .sd-sessions-workspace-header {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-md);
-  }
-  .signaldeck-shell .sd-sessions-workspace-actions {
-    flex-wrap: wrap;
-    justify-content: flex-start;
-    min-width: 0;
-  }
-  .signaldeck-shell .sd-sessions-workspace-actions > .bt-workspace-manager {
-    order: 2;
-    flex-basis: 100%;
-  }
-  .signaldeck-shell .sd-sessions-workspace-actions > .sd-session-count {
-    order: 1;
-    margin-inline-start: auto !important;
-  }
 }

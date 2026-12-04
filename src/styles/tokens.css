@@ -17,7 +17,7 @@
   --color-ink: oklch(94% 0.012 220);
   --color-ink-soft: oklch(82% 0.02 222);
   --color-ink-muted: oklch(68% 0.026 224);
-  --color-ink-dim: oklch(55% 0.026 226);
+  --color-ink-dim: oklch(64% 0.026 226);
   --color-accent: oklch(78% 0.13 172);
   --color-accent-strong: oklch(68% 0.14 172);
   --color-accent-soft: oklch(25% 0.058 172);
@@ -103,7 +103,7 @@
   --color-ink: #25332c;
   --color-ink-soft: #3d5042;
   --color-ink-muted: #52654f;
-  --color-ink-dim: #5e705a;
+  --color-ink-dim: #566852;
   --color-accent: #3d6b4d;
   --color-accent-strong: #30563d;
   --color-accent-soft: #d5e3cf;

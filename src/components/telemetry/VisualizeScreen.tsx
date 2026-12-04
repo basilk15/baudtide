@@ -258,7 +258,7 @@ export function LegacyVisualizeScreen({ nativeEnabled, sessions, selectedSession
           : 'Send repeated numeric records from the device to populate this list.'}</span></div>}
       </aside>
 
-      <main className="bt-visualize-chart-shell">
+      <div className="bt-visualize-chart-shell">
         <header className="bt-visualize-chart-toolbar">
           <div><h2>{paused ? 'Paused capture' : 'Live traces'}</h2><span className="bt-visualize-chart-subtitle">{selectedFieldKeys.length ? `${selectedFieldKeys.length} signal${selectedFieldKeys.length === 1 ? '' : 's'} · ${chartWindowSummary}` : 'Select a field to begin'}</span></div>
           <div className="bt-visualize-chart-actions">
@@ -276,7 +276,7 @@ export function LegacyVisualizeScreen({ nativeEnabled, sessions, selectedSession
           {snapshot.gaps.length ? <span><b>{formatCount(snapshot.gaps.length, 'reconnect gap')}</b> marked</span> : null}
           {snapshot.droppedOverlongLineCount ? <span className="is-warning"><AlertTriangle size={13} /> {formatCount(snapshot.droppedOverlongLineCount, 'overlong line')} ignored</span> : null}
         </footer>
-      </main>
+      </div>
       </div>
     </div>
     <p className="bt-visualize-notice" role="status" aria-live="polite">{notice}</p>

@@ -225,7 +225,7 @@
   align-items: center;
   justify-content: space-between;
   margin-bottom: 8px;
-  color: #aab5c5;
+  color: var(--color-ink-muted);
   font-size: var(--text-xs, 14px);
   font-weight: 600;
 }
@@ -235,7 +235,7 @@
   align-items: center;
   padding: 3px 0;
   border: 0;
-  color: #8ee3cb;
+  color: var(--color-accent);
   background: transparent;
   font-size: var(--text-sm, 16px);
   font-weight: 700;
@@ -543,20 +543,20 @@
 .sd-serial-settings {
   margin: 2px 0 0;
   padding: 14px;
-  border: 1px solid #2c3746;
+  border: 1px solid var(--color-border);
   border-radius: 8px;
 }
 
 .sd-serial-settings legend {
   padding: 0 5px;
-  color: #c5d1df;
+  color: var(--color-ink);
   font-size: var(--text-sm, 16px);
   font-weight: 700;
 }
 
 .sd-serial-settings > p {
   margin: 0 0 12px;
-  color: #8492a6;
+  color: var(--color-ink-muted);
   font-size: var(--text-sm, 16px);
   font-weight: 500;
   line-height: 1.45;
@@ -571,7 +571,7 @@
 .sd-serial-settings-grid > label {
   display: grid;
   gap: 7px;
-  color: #aab5c5;
+  color: var(--color-ink-muted);
   font-size: var(--text-sm, 16px);
   font-weight: 600;
 }

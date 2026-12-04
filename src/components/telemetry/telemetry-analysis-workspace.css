@@ -623,8 +623,8 @@
   --bt-analysis-rule-soft: #dce6ea;
   --bt-analysis-ink: #1d3540;
   --bt-analysis-soft: #38515d;
-  --bt-analysis-muted: #647b86;
-  --bt-analysis-aqua: #2f9279;
+  --bt-analysis-muted: var(--color-ink-muted);
+  --bt-analysis-aqua: var(--color-accent);
   --bt-analysis-aqua-soft: #e0f2ec;
   --bt-analysis-blue: #377db7;
 }

@@ -81,8 +81,16 @@
   color: var(--color-accent);
 }
 
-.signaldeck-shell .sd-saved-logs-count {
+.signaldeck-shell .sd-active-capture-summary button {
+  color: var(--color-accent);
+}
+
+.signaldeck-shell .sd-active-capture-summary > div > p {
   color: var(--color-ink-muted);
+}
+
+.signaldeck-shell .sd-saved-logs-toolbar > .sd-saved-logs-count {
+  color: var(--color-ink-soft);
   font-family: var(--font-data);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;

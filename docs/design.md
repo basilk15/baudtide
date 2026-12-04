@@ -12,7 +12,7 @@ colors:
   dark-ink: "oklch(94% 0.012 220)"
   dark-ink-soft: "oklch(82% 0.02 222)"
   dark-ink-muted: "oklch(68% 0.026 224)"
-  dark-ink-dim: "oklch(55% 0.026 226)"
+  dark-ink-dim: "oklch(64% 0.026 226)"
   dark-signal-aqua: "oklch(78% 0.13 172)"
   dark-signal-aqua-strong: "oklch(68% 0.14 172)"
   dark-signal-aqua-soft: "oklch(25% 0.058 172)"

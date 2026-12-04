@@ -162,17 +162,25 @@ export function PortDiscoveryDashboard({ nativeEnabled, onScan, onConnect, onReq
   }, [autoScan, nativeEnabled, scan]);
 
   if (!nativeEnabled) {
-    return <section className="sd-empty-workspace"><div className="sd-empty-workspace-icon"><Radio size={28} /></div><p>MONITOR READY</p><h1>Open BaudTide desktop to detect devices.</h1><span>Serial-port discovery is available in the desktop app, where BaudTide can inspect local hardware.</span></section>;
+    return <section className="sd-port-dashboard" aria-labelledby="port-discovery-preview-title">
+      <header className="sd-port-dashboard-header"><div><h1 id="port-discovery-preview-title">Port discovery</h1></div></header>
+      <section className="sd-port-dashboard-empty">
+        <div aria-hidden="true"><Usb size={25} /></div>
+        <h2>Scan for devices in the desktop app</h2>
+        <p>Open BaudTide on the computer where your serial device is connected.</p>
+        <button className="sd-secondary-button" type="button" onClick={onRequestConnection}>Try terminal setup</button>
+      </section>
+    </section>;
   }
 
   return <section className="sd-port-dashboard" aria-label="Detected serial ports">
-    <header className="sd-port-dashboard-header"><div><p>DEVICE DISCOVERY</p><h1>Connect a device</h1><span>Detected local serial ports are ready to configure in a live terminal.</span></div><div><button className="sd-secondary-button" type="button" onClick={() => void scan('manual')} aria-busy={isRefreshing}><RefreshCw className={isRefreshing ? 'sd-spin' : ''} size={16} /> {isRefreshing ? 'Scanning…' : 'Scan again'}</button><button className="sd-primary-button" type="button" onClick={onRequestConnection}><Radio size={16} /> Manual connection</button></div></header>
+    <header className="sd-port-dashboard-header"><div><h1>Port discovery</h1><span>Choose a detected serial port or enter a port path manually.</span></div><div><button className="sd-secondary-button" type="button" onClick={() => void scan('manual')} aria-busy={isRefreshing}><RefreshCw className={isRefreshing ? 'sd-spin' : ''} size={16} /> {isRefreshing ? 'Scanning…' : 'Scan again'}</button><button className="sd-primary-button" type="button" onClick={onRequestConnection}><Radio size={16} /> Manual connection</button></div></header>
     <div className="sd-auto-scan-control"><label><input type="checkbox" checked={autoScan} onChange={(event) => setAutoScan(event.target.checked)} /> <span>Auto scan</span></label><span>Checks every 15 seconds while this tab is visible.</span></div>
     <p className="sd-port-dashboard-live-status" role="status" aria-live="polite" aria-atomic="true">{liveStatus}</p>
     {error && <div className="sd-port-dashboard-alert" role="alert"><AlertCircle size={16} /> <span><strong>Scan issue.</strong> {error} {hasSuccessfulScanRef.current ? 'Showing the last successful device list.' : ''}</span></div>}
     <section className="sd-port-dashboard-summary"><span><Radio size={17} /></span><div><strong>{isLoading ? 'Scanning local serial ports…' : `${ports.length} serial port${ports.length === 1 ? '' : 's'} detected`}</strong><p>Connect opens the terminal setup with that port already selected.</p></div></section>
     {isLoading ? <div className="sd-port-dashboard-loading"><LoaderCircle className="sd-spin" size={22} /> Looking for serial devices…</div>
-      : ports.length ? <div className="sd-port-list" role="list">{ports.map((port) => <article className="sd-port-row" role="listitem" key={port.path}><div className={`sd-port-icon ${port.transport}`}><PortIcon transport={port.transport} /></div><div className="sd-port-primary"><strong>{port.label || 'Serial device'}</strong><code>{port.path}</code></div><div className="sd-port-details"><span>{displayDetails(port)}</span>{port.serialNumber && <small>Serial {port.serialNumber}</small>}</div><span className="sd-port-transport">{port.transport}</span><button className="sd-secondary-button" type="button" onClick={() => onConnect(port)}>Connect <ChevronRight size={15} /></button></article>)}</div>
+      : ports.length ? <div className="sd-port-list" role="list">{ports.map((port) => <div className="sd-port-row" role="listitem" key={port.path}><div className={`sd-port-icon ${port.transport}`}><PortIcon transport={port.transport} /></div><div className="sd-port-primary"><strong>{port.label || 'Serial device'}</strong><code>{port.path}</code></div><div className="sd-port-details"><span>{displayDetails(port)}</span>{port.serialNumber && <small>Serial {port.serialNumber}</small>}</div><span className="sd-port-transport">{port.transport}</span><button className="sd-secondary-button" type="button" onClick={() => onConnect(port)}>Connect <ChevronRight size={15} /></button></div>)}</div>
         : <section className="sd-port-dashboard-empty"><div><Usb size={25} /></div><h2>No serial ports are detected.</h2><p>Connect a device, then scan again. You can still enter a port path manually if needed.</p><button className="sd-secondary-button" type="button" onClick={onRequestConnection}>Enter a port manually</button></section>}
   </section>;
 }
