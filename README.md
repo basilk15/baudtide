@@ -6,7 +6,7 @@ A Linux desktop workbench for ESP32, Arduino, and other serial devices. Monitor 
 
 [![BaudTide demo showing a brownout search, highlighted serial context, and a telemetry plot](docs/baudtide-demo.webp)](docs/baudtide-demo.mp4?raw=true)
 
-Find a brownout in a sample capture, inspect the surrounding output, and plot the run. [Watch the MP4](docs/baudtide-demo.mp4?raw=true)
+Find a brownout in a sample capture, inspect the surrounding output, and plot the run. [Download the 60 fps MP4](docs/baudtide-demo.mp4?raw=true)
 
 - **Terminal** with split sessions, text and hex commands, reusable sequences, and saved bench setups.
 - **Visualize** live or replayed telemetry with decoders, event markers, alerts, and baseline comparisons.
