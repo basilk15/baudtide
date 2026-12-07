@@ -1,50 +1,22 @@
-<p align="center">
-  <img src="src/assets/signaldeck-mark.png" width="160" alt="BaudTide logo" />
-</p>
+# BaudTide
 
-<h1 align="center">BaudTide</h1>
+A Linux desktop workbench for ESP32, Arduino, and other serial devices. Monitor output, plot telemetry, and compare bench runs locally.
 
-<p align="center">
-  Serial monitoring and telemetry analysis for embedded development.
-</p>
+[Linux x86_64 downloads (AppImage, DEB, RPM)](https://github.com/basilk15/baudtide/releases/latest) · [MIT license](LICENSE)
 
-<p align="center">
-  <img src="https://img.shields.io/badge/platform-Linux-1f6f61?style=flat-square" alt="Linux" />
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1f6f61?style=flat-square" alt="MIT license" /></a>
-</p>
+[![BaudTide demo showing a brownout search, highlighted serial context, and a telemetry plot](docs/baudtide-demo.webp)](docs/baudtide-demo.mp4?raw=true)
 
-BaudTide is an open-source Linux desktop app for monitoring ESP32, Arduino, and other serial devices. Capture serial output, visualize telemetry, and compare bench experiments locally.
+Find a brownout in a sample capture, inspect the surrounding output, and plot the run. [Watch the MP4](docs/baudtide-demo.mp4?raw=true)
 
-## Features
+- **Terminal** with split sessions, text and hex commands, reusable sequences, and saved bench setups.
+- **Visualize** live or replayed telemetry with decoders, event markers, alerts, and baseline comparisons.
+- **Saved logs** with full-capture search, match inspection, tags, and portable bundles. Try **Saved logs → Examples** without hardware.
 
-- **Serial monitoring:** port discovery, multiple sessions, tabbed or split terminals, text/hex commands, presets, and repeat sending.
-- **Command sequences:** reusable steps with response checks, timeouts, delays, and capture-linked results. Use **Export JSON** to share a saved sequence and **Import sequence** to review and save it on another bench.
-- **Telemetry:** JSON, key/value, CSV, and TSV parsing; custom decoder profiles; overlay or separate charts; time windows and recorded replay.
-- **Capture library:** searchable raw logs, favorites, tags, experiment titles and notes, saved filter views, and CSV inventories.
-- **Analysis:** timestamped markers, surrounding serial context, baseline/candidate comparisons, event alignment, interval statistics, acceptance checks, and saved results.
-- **Alerts:** signal boundaries, sustained conditions, recovery margins, text-match rules, cooldowns, persistent event history, and optional desktop notifications.
-- **Export and exchange:** selected telemetry as CSV/JSON, comparison summaries as CSV, and portable capture bundles with receive timing, event notes, and an optional decoder.
-- **Saved setups:** restore device settings, terminal layouts, decoders, and analyses; reconnect identified USB devices across port-name changes.
-- **LAN sharing:** QR pairing for phone access; read-only by default, with opt-in remote control.
-- **Appearance:** Dark, Light, and Sage themes.
+Captures stay local. LAN sharing is opt-in and read-only by default.
 
-Try sample recordings without hardware: **Saved logs → Examples**.
+## Develop
 
-## Download
-
-Linux x86_64: **[AppImage, DEB, and RPM](https://github.com/basilk15/baudtide/releases/latest)**.
-
-On Ubuntu/Debian, serial access may require membership in `dialout` and a new login.
-
-## Data and sharing
-
-Captures stay local. LAN sharing is opt-in. Review serial output and notes before sharing; exports are not automatically redacted.
-
-Tags, favorites, experiment notebooks, and library views stay in the local installation and are excluded from portable bundles. Bundles include capture-event notes; replay timing is approximate when recorded timing is incomplete.
-
-## Development
-
-Requires **Node.js 22.13+**, **Rust** with `rustfmt` and `clippy`, and **`libudev-dev`** on Ubuntu/Debian.
+Requires Node.js 22.13+, Rust with `rustfmt` and `clippy`, and `libudev-dev` on Debian or Ubuntu.
 
 ```bash
 git clone https://github.com/basilk15/baudtide.git
@@ -53,20 +25,6 @@ npm ci
 npm run electron
 ```
 
-The launcher builds the Rust backend and starts Electron. `npm run dev` provides a browser preview without serial access. Build and upload firmware separately.
-
-| Command | Purpose |
-| --- | --- |
-| `npm run check` | Formatting, linting, type checking, production build |
-| `npm test` | Frontend, Electron-service, and Rust tests |
-| `npm run audit:prod` | Production dependency audit |
-| `npm run simulate:serial` | Serial simulator; connect to its printed PTY at 115200 baud |
-| `npm run desktop:dist -- --publish never` | Build Linux packages in `release/` |
+Run `npm run check` and `npm test`. On Debian or Ubuntu, serial access may require joining `dialout` and signing in again.
 
 [Repository guide](docs/repository.md) · [Design system](docs/design.md) · [Release notes](RELEASE_NOTES.md)
-
-### Sharing a comparison
-
-Choose **Create report** after comparing captures, or from a saved result, to preview and copy a Markdown report. Reports include measurements, alignment, acceptance checks, and evidence caveats. Local capture paths are excluded unless explicitly enabled. Review names and notes before sharing; creating a report does not upload data.
-
-Built with **Electron, React, TypeScript, and Rust**. Licensed under [MIT](LICENSE).

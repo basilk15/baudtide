@@ -2,12 +2,13 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SavedLog, SavedLogSearchResponse } from '../../lib/serial/serial';
+import type { SavedLog, SavedLogMatchContext, SavedLogSearchResponse } from '../../lib/serial/serial';
 import { SavedLogsScreen } from './SavedLogsScreen';
 
 const api = vi.hoisted(() => ({
   list: vi.fn(),
   search: vi.fn(),
+  readMatch: vi.fn(),
   pending: vi.fn(),
   remove: vi.fn(),
   importBundle: vi.fn(),
@@ -18,6 +19,7 @@ vi.mock('../../lib/serial/serial', async (original) => ({
   ...await original<typeof import('../../lib/serial/serial')>(),
   listNativeSavedLogs: api.list,
   searchNativeSavedLogs: api.search,
+  readNativeSavedLogMatchContext: api.readMatch,
   pendingCaptureBundleImports: api.pending,
   deleteNativeSavedLog: api.remove,
   importCaptureBundle: api.importBundle,
@@ -44,6 +46,13 @@ function matches(logs: SavedLog[], fullSearch: boolean): SavedLogSearchResponse 
     perLogByteLimit: fullSearch ? null : 256 * 1024,
     totalByteLimit: fullSearch ? null : 4 * 1024 * 1024,
   };
+}
+
+function contentMatches(...offsets: number[]): SavedLogSearchResponse {
+  const response = matches([capture], true);
+  response.results[0].contentMatchCount = 5;
+  response.results[0].contentMatches = offsets.map(byteOffset => ({ source: 'content', byteOffset, snippet: 'BENCH controller' }));
+  return response;
 }
 
 describe('saved log search freshness', () => {
@@ -93,6 +102,82 @@ describe('saved log search freshness', () => {
     });
     await act(async () => vi.advanceTimersByTimeAsync(250));
   }
+
+  function installDialog() {
+    const prototype = HTMLDialogElement.prototype;
+    const methods = Object.getOwnPropertyDescriptors(prototype);
+    Object.defineProperties(prototype, {
+      showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+      close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+    });
+    return () => {
+      for (const method of ['showModal', 'close']) {
+        Reflect.deleteProperty(prototype, method);
+        if (methods[method]) Object.defineProperty(prototype, method, methods[method]);
+      }
+    };
+  }
+
+  it('opens content matches at their byte offsets and ignores late excerpts when stepping', async () => {
+    const restoreDialog = installDialog();
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    const context = { before: 'prior\r\n', matched: 'BENCH', after: '\r\nafter', hasEarlierBytes: true, hasLaterBytes: true };
+    let finishFirst!: (value: SavedLogMatchContext) => void;
+    api.list.mockResolvedValue([capture]);
+    api.search.mockResolvedValue(contentMatches(1_234_567, 1_234_807));
+    api.readMatch
+      .mockReturnValueOnce(new Promise<SavedLogMatchContext>((resolve) => { finishFirst = resolve; }))
+      .mockResolvedValueOnce(context);
+    try {
+      await render();
+      await enterBenchQuery(true);
+      const trigger = button('Inspect matches');
+      expect(trigger).toBeDefined();
+      await act(async () => trigger.click());
+      const dialog = host.querySelector('dialog[open]')!;
+      const next = dialog.querySelector<HTMLButtonElement>('[aria-label="Next match"]')!;
+      expect(api.readMatch).toHaveBeenCalledWith(capture.path, 'Bench', 1_234_567);
+      expect(dialog.textContent).toContain('5 found in searched data');
+      await act(async () => next.click());
+      expect(api.readMatch).toHaveBeenLastCalledWith(capture.path, 'Bench', 1_234_807);
+      expect(next.getAttribute('aria-disabled')).toBe('true');
+      await act(async () => finishFirst({ ...context, matched: 'Bench' }));
+      expect(dialog.querySelector('pre mark')?.textContent).toBe('BENCH');
+      await act(async () => button('Copy excerpt').click());
+      expect(writeText).toHaveBeenCalledWith('prior\r\nBENCH\r\nafter');
+      await act(async () => dialog.dispatchEvent(new Event('cancel', { cancelable: true })));
+      expect(host.querySelector('dialog')).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+    } finally {
+      restoreDialog();
+      Reflect.deleteProperty(navigator, 'clipboard');
+      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+    }
+  });
+
+  it('reruns a stale match search and returns focus to the query', async () => {
+    const restoreDialog = installDialog();
+    api.list.mockResolvedValue([capture]);
+    api.search.mockResolvedValueOnce(contentMatches(0)).mockResolvedValueOnce(matches([capture], true));
+    api.readMatch.mockRejectedValue(new Error('This match is no longer at that offset.'));
+    try {
+      await render();
+      await enterBenchQuery(true);
+      await act(async () => button('Inspect match').click());
+      expect(host.querySelector('dialog [role="alert"]')?.textContent).toContain('no longer at that offset');
+      expect(api.readMatch).toHaveBeenCalledWith(capture.path, 'Bench', 0);
+      await act(async () => button('Refresh search').click());
+      await act(async () => vi.advanceTimersByTimeAsync(250));
+      expect(api.search).toHaveBeenCalledTimes(2);
+      expect(document.activeElement).toBe(host.querySelector('[name="capture-search"]'));
+      expect(host.querySelector('dialog')).toBeNull();
+      expect(button('Inspect match')).toBeUndefined();
+    } finally {
+      restoreDialog();
+    }
+  });
 
   it('reruns an unchanged quick search on Refresh', async () => {
     api.list.mockResolvedValue([capture]);

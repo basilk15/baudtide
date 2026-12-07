@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Archive, Check, Clock3, Copy, FileText, FolderOpen, HardDrive, LoaderCircle, Radio, RefreshCw, Save, Search, Trash2, Upload, X } from 'lucide-react';
+import { AlertTriangle, Archive, Check, Clock3, Copy, FileText, FolderOpen, HardDrive, LoaderCircle, Radio, RefreshCw, Save, Search, TextSearch, Trash2, Upload, X } from 'lucide-react';
 import { cancelNativeSavedLogSearch, deleteNativeSavedLog, listNativeSavedLogs, readNativeSavedLog, saveNativeSavedLog, searchNativeSavedLogs, type SavedLog, type SavedLogContent, type SavedLogSearchResponse } from '../../lib/serial/serial';
 import type { ConnectionDialogDefaults } from '../connection/ConnectionDialog';
 import { ThemedSelect, type ThemedSelectOption } from '../ui/ThemedSelect';
@@ -18,6 +18,7 @@ import { CaptureOrganizationReadError, loadCaptureOrganization, removeCaptureOrg
 import { CaptureInventoryExport } from './CaptureInventoryExport';
 import { CaptureNotebook } from './CaptureNotebook';
 import { loadCaptureNotebooks, saveCaptureNotebook, removeCaptureNotebook, type CaptureNotebooks } from '../../lib/captures/captureNotebook';
+import { SavedLogMatchInspector, type SavedLogMatchSelection } from './SavedLogMatchInspector';
 
 type SavedLogsScreenProps = {
   initiallyShowExamples?: boolean;
@@ -128,6 +129,9 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
   const [isRefreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<(SavedLog & SavedLogContent) | null>(null);
+  const [matchSelection, setMatchSelection] = useState<SavedLogMatchSelection | null>(null);
+  const matchTrigger = useRef<HTMLButtonElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const [openingPaths, setOpeningPaths] = useState<Set<string>>(() => new Set());
   const [savingPaths, setSavingPaths] = useState<Set<string>>(() => new Set());
   const [pendingDeletion, setPendingDeletion] = useState<SavedLog | null>(null);
@@ -623,7 +627,7 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
     {activeCount > 0 && <section className="sd-active-capture-summary"><span><Radio size={17} /></span><div><strong>{activeCount === 1 ? '1 capture is active' : `${activeCount} captures are active`}</strong><p>Its raw log is already listed below and grows while monitoring continues.</p></div><button type="button" onClick={() => void refresh()}>Update size</button></section>}
 
     <section className="sd-saved-logs-toolbar">
-      <label className="sd-saved-logs-search"><Search size={17} aria-hidden="true" /><input aria-label="Search metadata and captured content" name="capture-search" autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search metadata and captured content" /></label>
+      <label className="sd-saved-logs-search"><Search size={17} aria-hidden="true" /><input ref={searchInput} aria-label="Search metadata and captured content" name="capture-search" autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search metadata and captured content" /></label>
       <label className="sd-saved-logs-search-scope"><input type="checkbox" checked={fullSearch} onChange={(event) => setFullSearch(event.target.checked)} /><span>Search complete captures</span></label>
       {isSearching && fullSearch && <button className="sd-secondary-button" type="button" onClick={cancelCompleteSearch}>Cancel search</button>}
       <span className="sd-saved-logs-count">{isSearching ? 'Searching…' : `${organizedLogs.length} ${organizedLogs.length === 1 ? 'log' : 'logs'}`}</span>
@@ -655,15 +659,29 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
       : organizedLogs.length ? <div className="sd-saved-log-list" role="list">
         {organizedLogs.map((log) => {
           const searchResult = searchResultsByPath.get(log.path);
-          const firstContentMatch = searchResult?.contentMatches[0];
+          const firstSnippet = searchResult?.contentMatches[0]?.snippet;
+          const matchOffsets = searchResult?.contentMatches.flatMap(({ source, byteOffset }) =>
+            source === 'content' && typeof byteOffset === 'number' && Number.isSafeInteger(byteOffset) && byteOffset >= 0 ? [byteOffset] : []);
           const isOpening = openingPaths.has(log.path);
           const isSaving = savingPaths.has(log.path);
           const isActive = isActiveCapture(log);
           const isBusy = isOpening || isSaving || isDeleting === log.path;
           const reconnectDefaults = reconnectDefaultsForLog(log);
+          const displayName = notebooks[log.path]?.title || log.sessionName;
           return <div className="sd-saved-log-row" role="listitem" key={log.path}>
           <div className={`sd-saved-log-icon ${log.state}`}><FileText size={20} /></div>
-           <div className="sd-saved-log-primary"><div className="sd-saved-log-name"><strong>{notebooks[log.path]?.title || log.sessionName}</strong>{log.state === 'capturing' && <span><i /> Capturing now</span>}{log.state === 'error' && <span className="is-error">Ended with error</span>}{log.state === 'quota-reached' && <span className="is-error">Stopped at storage limit</span>}{log.state === 'interrupted' && <span className="is-muted">Capture interrupted</span>}</div><p>{log.port ? `${log.port} · ${log.baudRate?.toLocaleString()} baud` : log.metadataAvailable ? 'Connection metadata unavailable' : 'Legacy capture · metadata unavailable'}</p><small>{notebooks[log.path]?.title ? `${log.sessionName} · ` : ''}{log.fileName}</small>{firstContentMatch?.snippet && <mark className="sd-saved-log-match">{firstContentMatch.snippet}</mark>}{searchResult && searchResult.contentMatchCount > 1 && <small className="sd-saved-log-match-count">{searchResult.contentMatchCount} content matches in searched bytes</small>}</div>
+          <div className="sd-saved-log-primary">
+            <div className="sd-saved-log-name"><strong>{displayName}</strong>{log.state === 'capturing' && <span><i /> Capturing now</span>}{log.state === 'error' && <span className="is-error">Ended with error</span>}{log.state === 'quota-reached' && <span className="is-error">Stopped at storage limit</span>}{log.state === 'interrupted' && <span className="is-muted">Capture interrupted</span>}</div>
+            <p>{log.port ? `${log.port} · ${log.baudRate?.toLocaleString()} baud` : log.metadataAvailable ? 'Connection metadata unavailable' : 'Legacy capture · metadata unavailable'}</p>
+            <small>{notebooks[log.path]?.title ? `${log.sessionName} · ` : ''}{log.fileName}</small>
+            {firstSnippet && <mark className="sd-saved-log-match">{firstSnippet}</mark>}
+            {searchResult && searchResult.contentMatchCount > 1 && <small className="sd-saved-log-match-count">{searchResult.contentMatchCount} content matches in searched bytes</small>}
+            {activeSearch && searchResult && !!matchOffsets?.length && <button className="sd-saved-log-match-trigger" type="button" aria-haspopup="dialog" aria-label={`Inspect matches in ${log.fileName}`} disabled={isDeleting === log.path} onClick={(event) => {
+              matchTrigger.current = event.currentTarget;
+              previewSequence.current += 1;
+              setMatchSelection({ path: log.path, name: displayName, fileName: log.fileName, query: activeSearch.query, offsets: matchOffsets, matchCount: searchResult.contentMatchCount });
+            }}><TextSearch size={16} aria-hidden="true" /> Inspect {matchOffsets.length === 1 ? 'match' : 'matches'}</button>}
+          </div>
           <div className="sd-saved-log-meta"><span><Clock3 size={14} /> {formatCapturedAt(log.startedAt ?? log.modifiedAt)}</span><span><HardDrive size={14} /> {formatBytes(log.sizeBytes)}</span>{log.endedAt && <span>Ended {formatCapturedAt(log.endedAt)}</span>}</div>
           <div className="sd-saved-log-actions">{reconnectDefaults && <button className="sd-secondary-button sd-saved-log-reconnect" type="button" onClick={() => onReconnectWithSettings(reconnectDefaults)} title="Open reconnect setup with this capture's saved settings; no device is opened yet." aria-label={`Reconnect ${log.sessionName} with saved settings. Opens setup and does not open a device yet.`}><Radio size={15} /> Reconnect setup</button>}<button className="sd-secondary-button sd-saved-log-visualize" type="button" onClick={() => onOpenInVisualize(log)} disabled={isDeleting === log.path}><FileText size={15} /> Open in Visualize</button><button className="sd-secondary-button" type="button" onClick={() => void openLog(log)} disabled={isOpening || isDeleting === log.path}>{isOpening ? <LoaderCircle className="sd-spin" size={15} /> : <FileText size={15} />} Preview</button><button className="sd-secondary-button" type="button" onClick={() => void saveCopy(log)} disabled={isSaving || isDeleting === log.path}>{isSaving ? <LoaderCircle className="sd-spin" size={15} /> : <Save size={15} />} Save copy</button><button className="sd-secondary-button" type="button" onClick={() => void reviewBundle(log)} disabled={isActive || isBusy || bundleBusy} title={isActive ? 'Disconnect before exporting a bundle' : 'Review capture bundle'}><Archive size={15} /> Export bundle</button><button className="sd-saved-log-delete" type="button" onClick={(event) => requestDeletion(log, event.currentTarget)} disabled={isActive || isBusy || bundleBusy} title={isActive ? 'Disconnect this active session before deleting its capture' : isBusy ? 'Wait for the current log operation to finish' : 'Delete saved log'} aria-label={`Delete ${log.fileName}`}><Trash2 size={15} /> Delete</button><button className="sd-saved-log-copy" type="button" onClick={() => void copy(log.path, 'Log file path copied.')} disabled={isDeleting === log.path} title="Copy log file path" aria-label={`Copy path for ${log.fileName}`}><Copy size={16} /></button></div>
           <CaptureNotebook name={log.sessionName} value={notebooks[log.path]} disabled={notebookUnavailable || isBusy} onSave={value => { const next = saveCaptureNotebook(log.path, value); setNotebooks(next); setNotebookError(''); setNotice(`Notebook saved for ${log.sessionName}.`); organizationFocusPath.current = log.path; }} />
@@ -672,6 +690,14 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
         })}
       </div> : <section className="sd-saved-logs-empty"><div><FolderOpen size={26} /></div><h2>{logs.length ? searchedLogs.length ? 'No logs match that organization.' : 'No logs match that search.' : 'No saved captures yet.'}</h2><p>{logs.length ? searchedLogs.length ? 'Adjust the state, favorites, or tag filters, or reset organization to show all matching captures.' : 'Clear or adjust the search to see your local capture library.' : 'Start a serial session or explore an example capture without connecting a device.'}</p>{logs.length ? searchedLogs.length ? <button className="sd-secondary-button" type="button" onClick={resetOrganization}>Reset organization</button> : <button className="sd-secondary-button" type="button" onClick={() => setQuery('')}>Clear search</button> : <nav className="bt-bundle-empty-actions" aria-label="Get started"><button className="sd-primary-button" type="button" onClick={onRequestConnection}><Radio size={16} /> Start monitoring</button><button className="sd-secondary-button" type="button" disabled={bundleBusy} onClick={(event) => { examplesTrigger.current = event.currentTarget; setExamplesVisible(true); }}>Try example capture</button></nav>}</section>}
 
+    {matchSelection && <SavedLogMatchInspector selection={matchSelection} onClose={() => {
+      setMatchSelection(null);
+      (matchTrigger.current?.isConnected ? matchTrigger.current : searchInput.current)?.focus({ preventScroll: true });
+    }} onRefresh={() => {
+      setMatchSelection(null);
+      setLibraryRevision((current) => current + 1);
+      searchInput.current?.focus({ preventScroll: true });
+    }} />}
     {selected && <div className="sd-log-preview-backdrop" role="presentation" onMouseDown={() => setSelected(null)}><section className="sd-log-preview" role="dialog" aria-modal="true" aria-label={`${selected.sessionName} log preview`} onMouseDown={(event) => event.stopPropagation()}><header><div><p>RAW LOG PREVIEW</p><h2>{selected.sessionName}</h2><span>{selected.port ?? selected.fileName} · {formatBytes(selected.sizeBytes)}</span></div><button type="button" className="sd-saved-log-copy" aria-label="Close preview" onClick={() => setSelected(null)}><X size={18} /></button></header>{selected.truncated && <div className="sd-log-preview-note"><AlertTriangle size={15} /> Showing the first 1 MB for a responsive preview. The full raw capture remains at the file path below.</div>}<pre>{selected.text || 'The capture has not received any bytes yet.'}</pre><footer><code>{selected.path}</code><div><button className="sd-secondary-button" type="button" onClick={() => void copy(selected.path, 'Log file path copied.')}><FolderOpen size={15} /> Copy path</button><button className="sd-secondary-button" type="button" onClick={() => { onOpenInVisualize(selected); setSelected(null); }}><FileText size={15} /> Open in Visualize</button><button className="sd-primary-button" type="button" onClick={() => void copy(selected.text, 'Preview text copied.')}><Copy size={15} /> Copy preview</button></div></footer></section></div>}
     {pendingDeletion && <div className="sd-log-preview-backdrop" role="presentation" onMouseDown={() => !deleteInFlight.current && setPendingDeletion(null)}><section ref={deleteDialog} className="sd-log-delete-confirm" role="alertdialog" aria-modal="true" aria-labelledby="delete-log-title" aria-describedby="delete-log-description" aria-busy={Boolean(isDeleting)} onMouseDown={(event) => event.stopPropagation()}><div className="sd-log-delete-icon"><AlertTriangle size={21} /></div><div><p>DELETE SAVED LOG</p><h2 id="delete-log-title">Delete {pendingDeletion.fileName}?</h2><span id="delete-log-description">This permanently removes the raw capture from BaudTide’s local log library. It cannot be undone.</span></div>{pendingDeletionIsActive && <div className="sd-log-delete-error" role="alert">This capture is recording now. Disconnect its serial session before deleting it.</div>}{deletionError && !pendingDeletionIsActive && <div className="sd-log-delete-error" role="alert">{deletionError}</div>}<div className="sd-log-delete-actions"><button ref={deleteCancelButton} className="sd-secondary-button" type="button" onClick={() => setPendingDeletion(null)} disabled={Boolean(isDeleting)}>Cancel</button><button className="sd-saved-log-delete" type="button" onClick={() => void deleteLog(pendingDeletion)} disabled={Boolean(isDeleting) || pendingDeletionIsActive}>{isDeleting ? <LoaderCircle className="sd-spin" size={15} /> : <Trash2 size={15} />} {isDeleting ? 'Deleting…' : 'Delete log'}</button></div></section></div>}
     {notice && <div className="sd-saved-logs-notice" role="status" aria-live="polite"><Check size={15} /> {notice}</div>}

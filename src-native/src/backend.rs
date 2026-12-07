@@ -4,7 +4,7 @@ use std::{
     collections::{hash_map::DefaultHasher, BTreeMap, BTreeSet, HashMap, HashSet},
     fs::{create_dir_all, read_dir, File, OpenOptions},
     hash::{Hash, Hasher},
-    io::{self, BufReader, BufWriter, Read, Write},
+    io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket},
     path::{Path, PathBuf},
     sync::{
@@ -90,6 +90,7 @@ const SEARCH_TOTAL_BYTE_LIMIT: u64 = 4 * 1024 * 1024;
 const SEARCH_RESULT_LIMIT: usize = 100;
 const SEARCH_SNIPPET_LIMIT: usize = 3;
 const SEARCH_QUERY_BYTE_LIMIT: usize = 256;
+const SEARCH_CONTEXT_BYTES_PER_SIDE: u64 = 2048;
 const SEARCH_READ_BUFFER_SIZE: usize = 16 * 1024;
 /// Complete-capture search maintains a separate text cache. Keep
 /// each refresh bounded: an unusually large capture still has an exact raw
@@ -673,6 +674,16 @@ struct SavedLogSearchMatch {
     source: String,
     byte_offset: Option<u64>,
     snippet: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedLogMatchContext {
+    before: String,
+    matched: String,
+    after: String,
+    has_earlier_bytes: bool,
+    has_later_bytes: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -1458,6 +1469,62 @@ fn read_saved_log(app: AppHandle, path: String) -> CommandResult<SavedLogContent
         path: path.display().to_string(),
         text: String::from_utf8_lossy(&bytes).into_owned(),
         truncated: metadata.len() > PREVIEW_LIMIT,
+    })
+}
+
+fn read_saved_log_match_context(
+    app: AppHandle,
+    path: String,
+    query: String,
+    byte_offset: u64,
+) -> CommandResult<SavedLogMatchContext> {
+    const STALE_MATCH: &str =
+        "This match is no longer at that offset. Refresh the search to find it again.";
+    let query = query.trim().as_bytes();
+    if query.is_empty() || query.len() > SEARCH_QUERY_BYTE_LIMIT {
+        return Err(format!(
+            "Enter a search term of 1 to {SEARCH_QUERY_BYTE_LIMIT} bytes."
+        ));
+    }
+    let path = resolve_saved_log_path(&app, &path)?;
+    let mut file =
+        File::open(path).map_err(|error| format!("Could not open the saved log: {error}"))?;
+    let size = file
+        .metadata()
+        .map_err(|error| format!("Could not inspect the saved log: {error}"))?
+        .len();
+    let match_end = byte_offset
+        .checked_add(query.len() as u64)
+        .filter(|end| *end <= size)
+        .ok_or(STALE_MATCH)?;
+    let start = byte_offset.saturating_sub(SEARCH_CONTEXT_BYTES_PER_SIDE);
+    let end = match_end
+        .saturating_add(SEARCH_CONTEXT_BYTES_PER_SIDE)
+        .min(size);
+    let mut bytes = vec![0; (end - start) as usize];
+    file.seek(SeekFrom::Start(start))
+        .and_then(|_| file.read_exact(&mut bytes))
+        .map_err(|error| {
+            if error.kind() == io::ErrorKind::UnexpectedEof {
+                STALE_MATCH.to_owned()
+            } else {
+                format!("Could not read the saved log around this match: {error}")
+            }
+        })?;
+
+    let match_start = (byte_offset - start) as usize;
+    let match_end = (match_end - start) as usize;
+    let matched = &bytes[match_start..match_end];
+    // Match the byte-wise case folding used by both raw and indexed search.
+    if !matched.eq_ignore_ascii_case(query) {
+        return Err(STALE_MATCH.into());
+    }
+    Ok(SavedLogMatchContext {
+        before: String::from_utf8_lossy(&bytes[..match_start]).into_owned(),
+        matched: String::from_utf8_lossy(matched).into_owned(),
+        after: String::from_utf8_lossy(&bytes[match_end..]).into_owned(),
+        has_earlier_bytes: start > 0,
+        has_later_bytes: end < size,
     })
 }
 
@@ -8559,6 +8626,12 @@ fn dispatch_sidecar_request(
             app,
             required_protocol_param(&params, "path")?,
         )),
+        "read_saved_log_match_context" => serialize_command_result(read_saved_log_match_context(
+            app,
+            required_protocol_param(&params, "path")?,
+            required_protocol_param(&params, "query")?,
+            required_protocol_param(&params, "byteOffset")?,
+        )),
         "read_saved_log_telemetry" => serialize_command_result(read_saved_log_telemetry(
             app,
             required_protocol_param(&params, "path")?,
@@ -8886,6 +8959,82 @@ pub(crate) fn sidecar_entry() {
 #[cfg(test)]
 mod sidecar_protocol_tests {
     use super::*;
+
+    #[test]
+    fn search_match_context_reads_bounded_original_bytes_beyond_preview() {
+        let root = temporary_export_directory("search-match-context");
+        let app = AppHandle::new(root.clone());
+        let state = SerialState::default();
+        let directory = log_directory(&app).unwrap();
+        std::fs::create_dir(&directory).unwrap();
+        let log = directory.join("motor.log");
+        let mut raw = vec![b'x'; 1_200_000];
+        raw.extend_from_slice(b"\r\ncontroller ready\r\n");
+        let offset = raw.len();
+        raw.extend_from_slice("café STALL\r\ncontroller recovered\r\n".as_bytes());
+        raw.resize(raw.len() + 3_000, b'y');
+        std::fs::write(&log, raw).unwrap();
+
+        let search = dispatch_sidecar_request(
+            app.clone(),
+            &state,
+            "search_saved_logs",
+            serde_json::json!({ "query": "café stall", "options": { "fullSearch": true } }),
+        )
+        .unwrap();
+        let result = &search["results"][0];
+        let found_offset = &result["contentMatches"][0]["byteOffset"];
+        assert_eq!(found_offset.as_u64(), Some(offset as u64));
+        let context = dispatch_sidecar_request(
+            app,
+            &state,
+            "read_saved_log_match_context",
+            serde_json::json!({ "path": result["log"]["path"], "query": "café stall", "byteOffset": found_offset }),
+        )
+        .unwrap();
+        let before = context["before"].as_str().unwrap();
+        let after = context["after"].as_str().unwrap();
+        assert_eq!(context["matched"], "café STALL");
+        assert!(before.ends_with("\r\ncontroller ready\r\n"));
+        assert!(after.starts_with("\r\ncontroller recovered\r\n"));
+        assert_eq!(before.len(), SEARCH_CONTEXT_BYTES_PER_SIDE as usize);
+        assert_eq!(after.len(), SEARCH_CONTEXT_BYTES_PER_SIDE as usize);
+        assert_eq!(context["hasEarlierBytes"], true);
+        assert_eq!(context["hasLaterBytes"], true);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn search_match_context_rejects_stale_offsets_and_unmanaged_files() {
+        let root = temporary_export_directory("search-match-validation");
+        let app = AppHandle::new(root.clone());
+        let directory = log_directory(&app).unwrap();
+        std::fs::create_dir(&directory).unwrap();
+        let managed = directory.join("board.log");
+        let unmanaged = root.join("outside.log");
+        std::fs::write(&managed, b"BOOT\nready\nSTALL").unwrap();
+        std::fs::write(&unmanaged, b"BOOT").unwrap();
+        let read = |path: &Path, query: &str, offset| {
+            read_saved_log_match_context(
+                app.clone(),
+                path.display().to_string(),
+                query.into(),
+                offset,
+            )
+        };
+        let start = read(&managed, " boot ", 0).unwrap();
+        assert_eq!(start.matched, "BOOT");
+        assert!(start.before.is_empty());
+        assert!(!start.has_earlier_bytes);
+        let end = read(&managed, "stall", 11).unwrap();
+        assert!(end.after.is_empty());
+        assert!(!end.has_later_bytes);
+        assert!(read(&managed, "boot", 1).is_err());
+        assert!(read(&managed, "boot", u64::MAX).is_err());
+        assert!(read(&managed, "", 0).is_err());
+        assert!(read(&unmanaged, "boot", 0).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn former_capture_folder_remains_managed_after_changing_preferences() {

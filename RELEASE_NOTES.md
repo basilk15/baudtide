@@ -1,5 +1,7 @@
 # Unreleased
 
+- Inspect saved-log search matches at their original byte offsets, including matches beyond the raw preview. Step through returned matches and copy the surrounding serial output.
+
 - Preview and copy Markdown comparison reports for current comparisons and saved results, including measurements, checks, provenance and evidence caveats. Local capture paths are opt-in; no uploads or raw captures are included, and manual selection remains available when clipboard access fails.
 
 - Save named capture-library views and restore their query, complete-search scope, state, sort, favorite and tag filters together. Manage up to 24 local views inline, with confirmed removal and storage recovery guidance; captures and bundles remain unchanged.

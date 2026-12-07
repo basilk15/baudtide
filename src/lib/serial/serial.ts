@@ -188,6 +188,14 @@ export type SavedLogSearchMatch = {
   snippet?: string;
 };
 
+export type SavedLogMatchContext = {
+  before: string;
+  matched: string;
+  after: string;
+  hasEarlierBytes: boolean;
+  hasLaterBytes: boolean;
+};
+
 export type SavedLogSearchResult = {
   log: SavedLog;
   metadataMatch: boolean;
@@ -321,6 +329,11 @@ export async function cancelNativeSavedLogSearch(searchId: string) {
 export async function readNativeSavedLog(path: string) {
   ensureNativeRuntime();
   return invokeDesktop<SavedLogContent>('read_saved_log', { path });
+}
+
+export async function readNativeSavedLogMatchContext(path: string, query: string, byteOffset: number) {
+  ensureNativeRuntime();
+  return invokeDesktop<SavedLogMatchContext>('read_saved_log_match_context', { path, query, byteOffset });
 }
 
 /** Reads a larger, still bounded capture window for telemetry replay. */

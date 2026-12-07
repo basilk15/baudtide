@@ -16,6 +16,7 @@ const commands = Object.freeze([
   'search_saved_logs',
   'cancel_saved_log_search',
   'read_saved_log',
+  'read_saved_log_match_context',
   'read_saved_log_telemetry',
   'open_capture_analysis',
   'read_capture_analysis_chunk',
