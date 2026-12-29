@@ -1,34 +1,41 @@
-# Unreleased
+# BaudTide v0.6.0
 
-- Search the live terminal’s text or hex command history, load a command for editing, and preview its exact outgoing bytes before sending.
-- Set an optional total for repeat sending and follow completed writes. Continuous repeat remains the default.
-- Show up to ten surrounding lines on either side of a live filter match. Freeze a snapshot of the displayed lines to copy or save as TXT with optional timestamps.
-- Reduce Linux package size by excluding duplicate renderer dependencies and tests. Load Saved logs, Preferences, Mobile share and Help on first use. Reuse filter matches and command controls as serial data arrives.
+BaudTide 0.6.0 adds tools for checking serial commands before sending them, finding the lines around a fault, and comparing recorded test runs. The Linux packages are smaller, and the app loads less code at startup.
 
-- Preview and copy Markdown comparison reports for current comparisons and saved results, including measurements, checks, provenance and evidence caveats. Local capture paths are opt-in; no uploads or raw captures are included, and manual selection remains available when clipboard access fails.
+## Live terminal
 
-- Save named capture-library views and restore their query, complete-search scope, state, sort, favorite and tag filters together. Manage up to 24 local views inline, with confirmed removal and storage recovery guidance; captures and bundles remain unchanged.
+- **Search command history** within the current session and mode. Load a previous command for editing without transmitting it.
+- **Preview outgoing bytes** in hexadecimal, including UTF-8 encoding and the selected text line ending. Hex mode sends the exact bytes entered.
+- **Limit repeat sending** to 1–10,000 writes, including the first send. Leave the limit off for continuous repeats.
+- **Show context around matches** with up to ten lines on each side. Overlapping ranges appear once.
+- **Save a display snapshot** of up to 500 displayed rows. Copy it or download a TXT file with optional timestamps while raw recording continues. Review snapshots for sensitive output and sent commands before sharing.
+- Create, duplicate, delete and exchange command sequences as JSON. Steps support response checks, timeouts and delays. Runs stop on errors, disconnect or hiding the terminal, and results stay with the capture.
 
-- Favorite saved captures and organize them with local tags. Combine favorite/tag filters with search, capture state, and sorting; edit tags inline with visible storage-error and retry guidance. Raw captures and portable bundles are unchanged.
+## Saved logs and sharing
 
-- Browse a built-in example gallery from Saved logs at any time. Preview synthetic temperature and motor recordings, import independent local copies with timing and notes, and open them in Visualize. The motor example includes a column decoder.
+- Try the temperature and motor examples from **Saved logs → Examples** without connecting hardware.
+- Organize captures with favorites, tags, experiment titles and notes. Save named filter views, search notebooks and export filtered inventories to CSV.
+- Exchange portable capture bundles with raw output, available receive timing, event notes and an optional decoder. Retry interrupted metadata imports. Favorites, tags, notebooks and saved views stay local.
 
-- Export and import portable capture bundles containing raw output, available receive timing, notes, and an optional decoder. A synthetic example is available in Saved logs, and interrupted metadata restoration can be retried.
+## Telemetry and comparisons
 
-- Save checked comparison results locally and revisit or export their historical measurements, limits, outcomes, and capture context after restarting.
+- Mark events on charts, inspect watch breaches and copy the surrounding serial output. Event inspection identifies approximate timing on older captures.
+- Set per-device text rules with case sensitivity, cooldowns and optional desktop alerts. Watches continue across renderer reloads.
+- Zoom charts with the mouse wheel and double-click to reset. Compare baseline and candidate runs from the library, align them by event and inspect interval statistics in the original units.
+- Reuse acceptance checks and save historical results. Export CSV summaries or copy Markdown reports. Local paths are excluded from reports by default, and uncertain capture evidence is flagged as inconclusive.
 
-- Add optional acceptance checks to capture comparisons, with explicit pass, fail, and inconclusive outcomes. Save checks in analysis workspaces and include their results and evidence in CSV summaries. A pass applies to recorded data; incomplete or uncertain capture evidence remains inconclusive.
+## Performance and reliability
 
-- Zoom telemetry charts with the mouse wheel over a plot, keep the range navigator synchronized, and double-click to reset the view.
-- Choose baseline and candidate captures directly from the saved library; selected captures open automatically with loading and retry guidance. Preserve both interval bounds when editing a new range.
-- Give the empty terminal workspace a centered, readable connection prompt and a direct Connect a device action across themes and screen sizes.
-- Inspect watch breaches directly from history or the event timeline, with configurable seconds before and after the event.
-- Show breach and manual-note markers on telemetry charts in both elapsed and clock alignment.
-- Read original serial output around an event, including nonnumeric lines, with bounded display, cancellation, and explicit approximate-timing labels for legacy captures.
-- Save titled, timestamped markers and notes locally with a capture; notes remain available when the capture is reopened.
-- Save per-device log event rules with plain-text matching, case sensitivity, cooldowns, and optional desktop alerts. Rules run independently of terminal visibility; events and notification links open capture context.
-- Compare baseline and candidate captures with independently selected alignment events, signed relative intervals, compatible signal units, exact full-history statistics, and an original-unit overlay. Save comparison settings in analysis workspaces and export summaries to CSV.
-- Save and run ordered text/hex command sequences with response checks, timeouts, and per-step delays. Runs stop on errors, disconnect, or hiding the terminal, and record their timestamped results with the capture. Saved sequences are included in bench setups and never start automatically.
+- Linux packages omit duplicate copies of bundled dependencies. Visualize, Saved logs, Mobile share, Preferences and Help load on demand.
+- Reduce rendering work during sustained serial traffic and improve large-log searches, previews and bundle exports.
+- Preserve capture warnings after a terminal closes and cancel pending repeats as soon as disconnection starts.
+- Improve keyboard navigation, contrast and layout across Dark, Light and Sage.
+
+## Linux downloads
+
+Choose the **AppImage** for a portable build, **DEB** for Debian or Ubuntu, or **RPM** for RPM-based distributions. All three builds target x86-64.
+
+[Full changelog since v0.5.0](https://github.com/basilk15/baudtide/compare/v0.5.0...v0.6.0)
 
 # BaudTide v0.5.0
 
