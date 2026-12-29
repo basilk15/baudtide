@@ -7,11 +7,30 @@ function cell(value: unknown) {
   if (/^[\s]*[=+\-@]/u.test(text)) text="'"+text;
   return /[",\r\n]/u.test(text) ? '"'+text.replace(/"/gu,'""')+'"' : text;
 }
-/** Export exactly the provided order; deliberately excludes filesystem paths and raw bytes. */
+const inventoryHeader = 'experiment_title,capture_name,file_name,state,started_at,ended_at,modified_at,size_bytes,baud_rate,favorite,tags,notes\r\n';
+
+/** Keep the filtered order and never include filesystem paths or capture bytes. */
+export function captureInventoryCsvParts(logs: readonly SavedLog[], notebooks: CaptureNotebooks, organization: CaptureOrganizationLibrary) {
+  const parts: string[] = [];
+  let part = inventoryHeader;
+  for (const log of logs) {
+    const notebook = notebooks[log.path];
+    const entry = organization[log.path];
+    part += [
+      notebook?.title, log.sessionName, log.fileName, log.state, log.startedAt, log.endedAt,
+      log.modifiedAt, log.sizeBytes, log.baudRate, entry?.favorite ? 'true' : 'false',
+      entry?.tags.join('; '), notebook?.notes,
+    ].map(cell).join(',') + '\r\n';
+    // Let Blob encode one group at a time without flattening the entire CSV.
+    if (part.length >= 64 * 1024) {
+      parts.push(part);
+      part = '';
+    }
+  }
+  if (part) parts.push(part);
+  return parts;
+}
+
 export function captureInventoryCsv(logs: readonly SavedLog[], notebooks: CaptureNotebooks, organization: CaptureOrganizationLibrary) {
-  const header=['experiment_title','capture_name','file_name','state','started_at','ended_at','modified_at','size_bytes','baud_rate','favorite','tags','notes'];
-  return [header.join(','),...logs.map(log=>[
-    notebooks[log.path]?.title ?? '',log.sessionName,log.fileName,log.state,log.startedAt,log.endedAt,log.modifiedAt,log.sizeBytes,log.baudRate,
-    organization[log.path]?.favorite ? 'true':'false',organization[log.path]?.tags.join('; ') ?? '',notebooks[log.path]?.notes ?? '',
-  ].map(cell).join(','))].join('\r\n')+'\r\n';
+  return captureInventoryCsvParts(logs, notebooks, organization).join('');
 }

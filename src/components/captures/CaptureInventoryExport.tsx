@@ -3,7 +3,7 @@ import { Download } from 'lucide-react';
 import type { SavedLog } from '../../lib/serial/serial';
 import type { CaptureNotebooks } from '../../lib/captures/captureNotebook';
 import type { CaptureOrganizationLibrary } from '../../lib/captures/captureOrganization';
-import { captureInventoryCsv } from '../../lib/captures/captureInventory';
+import { captureInventoryCsvParts } from '../../lib/captures/captureInventory';
 type Props={logs:readonly SavedLog[];notebooks:CaptureNotebooks;organization:CaptureOrganizationLibrary;disabled:boolean;onExport:()=>void};
 export function CaptureInventoryExport({logs,notebooks,organization,disabled,onExport}:Props) {
   const [review,setReview]=useState(false);const [error,setError]=useState('');
@@ -18,7 +18,7 @@ export function CaptureInventoryExport({logs,notebooks,organization,disabled,onE
       <div><button type="button" className="sd-primary-button" disabled={disabled || !logs.length} onClick={()=>{
         let url='';
         try {
-          url=URL.createObjectURL(new Blob(['\uFEFF',captureInventoryCsv(logs,notebooks,organization)],{type:'text/csv;charset=utf-8'}));
+          url=URL.createObjectURL(new Blob(['\uFEFF',...captureInventoryCsvParts(logs,notebooks,organization)],{type:'text/csv;charset=utf-8'}));
           const link=document.createElement('a');link.href=url;link.download='baudtide-capture-inventory.csv';document.body.append(link);link.click();link.remove();
           const downloadUrl=url;window.setTimeout(()=>URL.revokeObjectURL(downloadUrl),1000);
           onExport();close();

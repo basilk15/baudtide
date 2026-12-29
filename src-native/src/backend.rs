@@ -730,7 +730,7 @@ struct SavedLogSearchOptions {
     #[serde(default)]
     full_search: bool,
     /// An opaque identifier supplied by the UI so it can stop an in-flight
-    /// complete-capture search without affecting any capture files.
+    /// search without affecting any capture files.
     #[serde(default)]
     search_id: Option<String>,
 }
@@ -1229,17 +1229,13 @@ fn search_saved_logs_sidecar(
             "Search terms are limited to {SEARCH_QUERY_BYTE_LIMIT} bytes so local log search stays responsive."
         ));
     }
-    let active_search = if full_search {
-        options
-            .search_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|search_id| !search_id.is_empty())
-            .map(|search_id| begin_saved_log_search(state, search_id))
-            .transpose()?
-    } else {
-        None
-    };
+    let active_search = options
+        .search_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|search_id| !search_id.is_empty())
+        .map(|search_id| begin_saved_log_search(state, search_id))
+        .transpose()?;
     if state.shutting_down.load(Ordering::Acquire) {
         if let Some(search) = active_search.as_ref() {
             search.cancelled.store(true, Ordering::Release);
@@ -1258,7 +1254,8 @@ fn run_saved_log_search(
     full_search: bool,
     cancellation: Option<&AtomicBool>,
 ) -> CommandResult<SavedLogSearchResponse> {
-    let query_bytes = query.as_bytes().to_ascii_lowercase();
+    let query = query.to_ascii_lowercase();
+    let query_bytes = query.as_bytes();
     let mut total_remaining = SEARCH_TOTAL_BYTE_LIMIT;
     let mut scanned_bytes: u64 = 0;
     let mut scanned_log_count = 0;
@@ -1275,7 +1272,7 @@ fn run_saved_log_search(
         ensure_search_not_cancelled(cancellation)?;
         let metadata_match = saved_log_metadata(&log)
             .to_ascii_lowercase()
-            .contains(&query.to_ascii_lowercase());
+            .contains(&query);
         let mut verified_fingerprint = None;
         // A complete search must take its limit from the verified source
         // snapshot inside the search helper. The size collected above can be
@@ -1305,7 +1302,7 @@ fn run_saved_log_search(
                 match search_fresh_log_text_index(
                     app,
                     Path::new(&log.path),
-                    &query_bytes,
+                    query_bytes,
                     cancellation,
                 ) {
                     Ok(Some(search)) => {
@@ -1319,7 +1316,7 @@ fn run_saved_log_search(
                         index_fallback_log_count += 1;
                         let Some(search) = search_stable_raw_log(
                             Path::new(&log.path),
-                            &query_bytes,
+                            query_bytes,
                             scan_limit,
                             cancellation,
                         )?
@@ -1361,7 +1358,7 @@ fn run_saved_log_search(
             } else {
                 let search = match search_stable_raw_log(
                     Path::new(&log.path),
-                    &query_bytes,
+                    query_bytes,
                     scan_limit,
                     cancellation,
                 ) {
@@ -1450,13 +1447,14 @@ fn read_saved_log(app: AppHandle, path: String) -> CommandResult<SavedLogContent
         .map_err(|error| format!("Could not inspect the saved log: {error}"))?;
     let file =
         File::open(&path).map_err(|error| format!("Could not open the saved log: {error}"))?;
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(metadata.len().min(PREVIEW_LIMIT) as usize);
     file.take(PREVIEW_LIMIT)
         .read_to_end(&mut bytes)
         .map_err(|error| format!("Could not read the saved log: {error}"))?;
     Ok(SavedLogContent {
         path: path.display().to_string(),
-        text: String::from_utf8_lossy(&bytes).into_owned(),
+        text: String::from_utf8(bytes)
+            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()),
         truncated: metadata.len() > PREVIEW_LIMIT,
     })
 }
@@ -6214,6 +6212,54 @@ mod tests {
     }
 
     #[test]
+    fn search_preserves_overlapping_matches_across_chunks_and_limits_snippets() {
+        let mut data = vec![0xff; SEARCH_READ_BUFFER_SIZE - 2];
+        data.extend_from_slice(b"aAaAAaAaA");
+        let size = data.len() as u64;
+        let (count, matches, scanned, truncated) =
+            super::search_log_reader(data.as_slice(), size, b"aaa", size - 1, None).unwrap();
+        assert_eq!(count, 6);
+        assert_eq!(matches.len(), super::SEARCH_SNIPPET_LIMIT);
+        for (index, hit) in matches.iter().enumerate() {
+            assert_eq!(
+                hit.byte_offset,
+                Some((SEARCH_READ_BUFFER_SIZE - 2 + index) as u64)
+            );
+        }
+        assert_eq!(scanned, size - 1);
+        assert!(truncated);
+    }
+
+    #[test]
+    fn search_matches_binary_and_dense_text_like_a_sliding_window() {
+        let data = b"\x00\xffABabaBAB\x00\xff\xc3\xa9".repeat(5000);
+        for needle in [
+            b"a".as_slice(),
+            b"aba",
+            b"\x00\xff",
+            b"\xc3\xa9",
+            b"\xc3\x89",
+        ] {
+            let expected = data
+                .windows(needle.len())
+                .filter(|bytes| bytes.eq_ignore_ascii_case(needle))
+                .count();
+            let (count, hits, scanned, truncated) = super::search_log_reader(
+                data.as_slice(),
+                data.len() as u64,
+                needle,
+                u64::MAX,
+                None,
+            )
+            .unwrap();
+            assert_eq!(count as usize, expected);
+            assert_eq!(hits.len(), expected.min(super::SEARCH_SNIPPET_LIMIT));
+            assert_eq!(scanned, data.len() as u64);
+            assert!(!truncated);
+        }
+    }
+
+    #[test]
     fn raw_search_reports_when_a_file_was_only_partially_scanned() {
         let path =
             std::env::temp_dir().join(format!("baudtide-search-limit-{}.log", Uuid::new_v4()));
@@ -7701,7 +7747,7 @@ fn search_fresh_log_text_index_in_directory(
                 return Ok(None);
             }
             let search = search_log_reader(
-                BufReader::with_capacity(SEARCH_READ_BUFFER_SIZE, file),
+                file,
                 header.source_size,
                 needle,
                 header.source_size,
@@ -8096,13 +8142,7 @@ fn search_raw_log(
         .metadata()
         .map_err(|error| format!("Could not inspect {} for search: {error}", path.display()))?
         .len();
-    search_log_reader(
-        BufReader::with_capacity(SEARCH_READ_BUFFER_SIZE, file),
-        file_size,
-        needle,
-        byte_limit,
-        cancellation,
-    )
+    search_log_reader(file, file_size, needle, byte_limit, cancellation)
 }
 
 fn search_stable_raw_log(
@@ -8127,7 +8167,7 @@ fn search_stable_raw_log(
             };
             let effective_limit = byte_limit.min(fingerprint.size);
             Ok(Some(search_log_reader(
-                BufReader::with_capacity(SEARCH_READ_BUFFER_SIZE, file),
+                file,
                 fingerprint.size,
                 needle,
                 effective_limit,
@@ -8137,9 +8177,8 @@ fn search_stable_raw_log(
     )
 }
 
-/// Searches raw capture bytes or an exact-byte text cache, normalizing each
-/// chunk for case-insensitive matching while retaining the original window for
-/// snippets. This keeps indexed results identical to raw full-search results.
+/// Scan the original bytes so offsets and snippets are identical for the
+/// raw capture and its exact-byte cache, even for non-UTF-8 serial data.
 fn search_log_reader<R: Read>(
     mut reader: R,
     file_size: u64,
@@ -8147,68 +8186,72 @@ fn search_log_reader<R: Read>(
     byte_limit: u64,
     cancellation: Option<&AtomicBool>,
 ) -> CommandResult<(u32, Vec<SavedLogSearchMatch>, u64, bool)> {
-    let mut buffer = vec![0_u8; SEARCH_READ_BUFFER_SIZE];
-    let mut tail = Vec::new();
+    let overlap = needle.len().saturating_sub(1).min(SEARCH_QUERY_BYTE_LIMIT);
+    let mut buffer = vec![0_u8; SEARCH_READ_BUFFER_SIZE + overlap];
+    let mut retained = 0;
     let mut bytes_read = 0_u64;
     let mut match_count = 0_u32;
     let mut matches = Vec::new();
-    let overlap = needle.len().saturating_sub(1).min(SEARCH_QUERY_BYTE_LIMIT);
 
     while bytes_read < byte_limit {
         ensure_search_not_cancelled(cancellation)?;
-        let allowed = (byte_limit - bytes_read).min(buffer.len() as u64) as usize;
+        let allowed = (byte_limit - bytes_read).min(SEARCH_READ_BUFFER_SIZE as u64) as usize;
         let count = reader
-            .read(&mut buffer[..allowed])
+            .read(&mut buffer[retained..retained + allowed])
             .map_err(|error| format!("Could not read saved-log search data: {error}"))?;
         if count == 0 {
             break;
         }
-        let window_start = bytes_read.saturating_sub(tail.len() as u64);
-        let new_data_start = bytes_read;
-        let mut window = Vec::with_capacity(tail.len() + count);
-        window.extend_from_slice(&tail);
-        window.extend_from_slice(&buffer[..count]);
-        let lowered = window
-            .iter()
-            .map(|byte| byte.to_ascii_lowercase())
-            .collect::<Vec<_>>();
-        for offset in find_all_bytes(&lowered, needle) {
-            let absolute_offset = window_start + offset as u64;
-            if absolute_offset + needle.len() as u64 <= new_data_start {
-                continue;
-            }
+        let window_start = bytes_read - retained as u64;
+        let length = retained + count;
+        let window = &buffer[..length];
+        let mut record_match = |offset: usize| {
             match_count = match_count.saturating_add(1);
             if matches.len() < SEARCH_SNIPPET_LIMIT {
                 let start = offset.saturating_sub(96);
-                let end = (offset + needle.len() + 144).min(window.len());
+                let end = (offset + needle.len() + 144).min(length);
                 matches.push(SavedLogSearchMatch {
                     source: "content".into(),
-                    byte_offset: Some(absolute_offset),
+                    byte_offset: Some(window_start + offset as u64),
                     snippet: Some(
                         String::from_utf8_lossy(&window[start..end]).replace(['\n', '\r'], " "),
                     ),
                 });
             }
+        };
+
+        // Test the first byte with a vectorized scan, then verify only candidate
+        // positions. Advancing one candidate at a time preserves overlapping hits.
+        if !needle.is_empty() && length >= needle.len() {
+            let candidates = &window[..=length - needle.len()];
+            let first = needle[0];
+            let mut check = |offset: usize| {
+                if window[offset + 1..offset + needle.len()].eq_ignore_ascii_case(&needle[1..]) {
+                    record_match(offset);
+                }
+            };
+            if first.is_ascii_alphabetic() {
+                memchr::memchr2_iter(
+                    first.to_ascii_lowercase(),
+                    first.to_ascii_uppercase(),
+                    candidates,
+                )
+                .for_each(&mut check);
+            } else {
+                memchr::memchr_iter(first, candidates).for_each(&mut check);
+            }
         }
         bytes_read += count as u64;
-        tail = window[window.len().saturating_sub(overlap)..].to_vec();
+        // A retained suffix is shorter than a match, so the next scan cannot
+        // count a previous hit twice, including when the reader short-reads.
+        retained = overlap.min(length);
+        buffer.copy_within(length - retained..length, 0);
     }
     Ok((match_count, matches, bytes_read, bytes_read < file_size))
 }
 
 fn is_missing_search_path_error(error: &str) -> bool {
     error.contains("No such file") || error.contains("not found")
-}
-
-fn find_all_bytes(haystack: &[u8], needle: &[u8]) -> Vec<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return Vec::new();
-    }
-    haystack
-        .windows(needle.len())
-        .enumerate()
-        .filter_map(|(index, candidate)| (candidate == needle).then_some(index))
-        .collect()
 }
 
 fn saved_log_directories(app: &AppHandle) -> CommandResult<Vec<PathBuf>> {

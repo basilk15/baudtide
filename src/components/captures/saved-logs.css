@@ -373,3 +373,14 @@
 }
 
 .signaldeck-shell .sd-saved-logs-empty p { color: var(--color-ink-soft); }
+
+/* Keep every capture accessible to keyboard navigation and browser find. */
+.sd-saved-log-row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 230px;
+}
+
+.sd-log-preview pre > span {
+  display: block;
+  content-visibility: auto;
+}

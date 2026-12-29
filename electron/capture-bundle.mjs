@@ -8,7 +8,7 @@ const PREFIX_SIZE = 44;
 const MAX_MANIFEST = 256 * 1024;
 const MAX_CAPTURE = 8 * 1024 * 1024 * 1024;
 const MAX_TIMING = 256 * 1024 * 1024;
-const CHUNK = 64 * 1024;
+const CHUNK = 256 * 1024;
 
 function invalid(message) { return new Error(`Invalid capture bundle: ${message}`); }
 function object(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
@@ -108,9 +108,8 @@ async function readExact(file, buffer, position) {
     offset += bytesRead;
   }
 }
-async function transfer(input, output, start, size) {
+async function transfer(input, output, start, size, buffer = Buffer.allocUnsafe(Math.min(CHUNK, size))) {
   const hash = createHash('sha256');
-  const buffer = Buffer.allocUnsafe(CHUNK);
   let count = 0;
   while (count < size) {
     const length = Math.min(buffer.length, size - count);
@@ -131,26 +130,30 @@ async function openRegular(filePath) {
     return { file, size: stat.size };
   } catch (error) { await file.close(); throw error; }
 }
-async function validateTiming(file, size, rawSize) {
+async function validateTiming(file, size, rawSize, hash, buffer = Buffer.allocUnsafe(Math.min(CHUNK, size))) {
   if (size < 24 || (size - 8) % 16 !== 0 || rawSize === 0) throw invalid('recorded timing is incomplete.');
   const header = Buffer.alloc(8);
   await readExact(file, header, 0);
   if (header.toString('ascii') !== 'BTIME001') throw invalid('recorded timing has an invalid header.');
-  const buffer = Buffer.allocUnsafe(CHUNK);
+  hash?.update(header);
+  const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  const rawEnd = BigInt(rawSize);
   let offset = 8;
   let previous = 0n;
   while (offset < size) {
     const length = Math.min(buffer.length, size - offset);
-    await readExact(file, buffer.subarray(0, length), offset);
+    const chunk = buffer.subarray(0, length);
+    await readExact(file, chunk, offset);
+    hash?.update(chunk);
     for (let i = 0; i < length; i += 16) {
-      const end = buffer.readBigUInt64LE(i);
-      const timestamp = buffer.readBigInt64LE(i + 8);
-      if (end <= previous || end > BigInt(rawSize) || timestamp < -8640000000000000n || timestamp > 8640000000000000n) throw invalid('recorded timing contains invalid entries.');
+      const end = view.getBigUint64(i, true);
+      const timestamp = view.getBigInt64(i + 8, true);
+      if (end <= previous || end > rawEnd || timestamp < -8640000000000000n || timestamp > 8640000000000000n) throw invalid('recorded timing contains invalid entries.');
       previous = end;
     }
     offset += length;
   }
-  if (previous !== BigInt(rawSize)) throw invalid('recorded timing does not cover the capture.');
+  if (previous !== rawEnd) throw invalid('recorded timing does not cover the capture.');
 }
 
 export async function inspectCaptureTiming(rawPath) {
@@ -178,12 +181,16 @@ export async function exportCaptureBundle({ rawPath, timingPath, destination, me
     if (timingPath) {
       timing = await openRegular(timingPath);
       if (timing.size > MAX_TIMING) throw new Error('This capture has too much timing data for a bundle.');
-      await validateTiming(timing.file, timing.size, raw.size);
     }
+    // Reuse one bounded buffer for both passes. Hash timing as it is validated
+    // and verify both digests again while copying to the temporary bundle.
+    const buffer = Buffer.allocUnsafe(Math.min(CHUNK, Math.max(raw.size, timing?.size ?? 0)));
+    const timingHash = timing ? createHash('sha256') : null;
+    if (timing) await validateTiming(timing.file, timing.size, raw.size, timingHash, buffer);
     const manifest = {
       version: 2, metadata,
-      raw: { size: raw.size, sha256: await transfer(raw.file, null, 0, raw.size) },
-      timing: timing ? { size: timing.size, sha256: await transfer(timing.file, null, 0, timing.size) } : null,
+      raw: { size: raw.size, sha256: await transfer(raw.file, null, 0, raw.size, buffer) },
+      timing: timing ? { size: timing.size, sha256: timingHash.digest('hex') } : null,
     };
     const header = Buffer.from(JSON.stringify(manifest));
     if (header.length > MAX_MANIFEST) throw new Error('Capture notes and decoder exceed the bundle metadata limit.');
@@ -194,8 +201,8 @@ export async function exportCaptureBundle({ rawPath, timingPath, destination, me
     output = await open(temporary, 'wx', 0o600);
     await writeAll(output, prefix);
     await writeAll(output, header);
-    if (await transfer(raw.file, output, 0, raw.size) !== manifest.raw.sha256
-      || (timing && await transfer(timing.file, output, 0, timing.size) !== manifest.timing.sha256)) throw new Error('Capture changed during export. Try again after it finishes recording.');
+    if (await transfer(raw.file, output, 0, raw.size, buffer) !== manifest.raw.sha256
+      || (timing && await transfer(timing.file, output, 0, timing.size, buffer) !== manifest.timing.sha256)) throw new Error('Capture changed during export. Try again after it finishes recording.');
     if ((await raw.file.stat()).size !== raw.size || (timing && (await timing.file.stat()).size !== timing.size)) throw new Error('Capture changed during export. Try again after it finishes recording.');
     await output.sync();
     await output.close(); output = null;

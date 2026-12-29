@@ -23,6 +23,7 @@ version = "0.5.0"
 dependencies = [
  "chrono",
  "libc",
+ "memchr",
  "serde",
  "serde_json",
  "serialport",

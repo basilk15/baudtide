@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Archive, Check, ChevronDown, ChevronUp, Clock3, Copy, FileText, FolderOpen, HardDrive, LoaderCircle, Radio, RefreshCw, Save, Search, Trash2, Upload, X } from 'lucide-react';
-import { cancelNativeSavedLogSearch, deleteNativeSavedLog, listNativeSavedLogs, readNativeSavedLog, saveNativeSavedLog, searchNativeSavedLogs, type SavedLog, type SavedLogContent, type SavedLogSearchResponse } from '../../lib/serial/serial';
+import { cancelNativeSavedLogSearch, deleteNativeSavedLog, listNativeSavedLogs, readNativeSavedLog, saveNativeSavedLog, searchNativeSavedLogs, type SavedLog, type SavedLogContent, type SavedLogSearchResponse, type SavedLogSearchResult } from '../../lib/serial/serial';
 import type { ConnectionDialogDefaults } from '../connection/ConnectionDialog';
 import { ThemedSelect, type ThemedSelectOption } from '../ui/ThemedSelect';
 import './saved-logs.css';
@@ -46,6 +46,17 @@ const logSortOptions: ThemedSelectOption[] = [
   { value: 'name', label: 'Name A–Z' },
 ];
 
+// IPC gives every poll fresh objects. Keep the row identity for unchanged
+// captures, including reconnect settings, without retaining a second library.
+function sameCapture(a: SavedLog, b: SavedLog) {
+  return a.path === b.path && a.fileName === b.fileName && a.sessionName === b.sessionName
+    && a.state === b.state && a.sizeBytes === b.sizeBytes && a.modifiedAt === b.modifiedAt
+    && a.startedAt === b.startedAt && a.endedAt === b.endedAt && a.sessionId === b.sessionId
+    && a.metadataAvailable === b.metadataAvailable && a.port === b.port && a.baudRate === b.baudRate
+    && a.settings?.dataBits === b.settings?.dataBits && a.settings?.parity === b.settings?.parity
+    && a.settings?.stopBits === b.settings?.stopBits && a.settings?.flowControl === b.settings?.flowControl;
+}
+
 function timestampForSort(log: SavedLog) {
   const timestamp = Date.parse(log.startedAt ?? log.modifiedAt);
   return Number.isNaN(timestamp) ? 0 : timestamp;
@@ -77,10 +88,13 @@ function formatCount(count: number, singular: string, plural = `${singular}s`) {
   return `${count} ${count === 1 ? singular : plural}`;
 }
 
+let capturedAtFormat: Intl.DateTimeFormat | undefined;
+
 function formatCapturedAt(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return 'Unknown time';
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+  capturedAtFormat ??= new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  return capturedAtFormat.format(date);
 }
 
 function reconnectDefaultsForLog(log: SavedLog): ConnectionDialogDefaults | null {
@@ -144,10 +158,10 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
   const [editingOrganizationPath, setEditingOrganizationPath] = useState('');
   const organizationFilter = useRef<HTMLSelectElement>(null);
   const organizationFocusPath = useRef('');
-  const reportOrganizationError = (reason: unknown) => {
+  const reportOrganizationError = useCallback((reason: unknown) => {
     setOrganizationError(reason instanceof Error ? reason.message : 'Capture organization is unavailable.');
     if (reason instanceof CaptureOrganizationReadError) setOrganizationUnavailable(true);
-  };
+  }, []);
   const reloadOrganization = () => {
     try { setOrganization(loadCaptureOrganization()); setOrganizationUnavailable(false); setOrganizationError(''); }
     catch (reason) { setOrganizationUnavailable(true); reportOrganizationError(reason); }
@@ -164,7 +178,7 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
   const completedBundleIds = useRef(new Set<string>());
   const libraryRequestSequence = useRef(0);
   const lastCompletedListing = useRef(0);
-  const fullSearchSequence = useRef(0);
+  const searchSequence = useRef(0);
   const activeFullSearch = useRef<{ id: string; cancel: () => void } | null>(null);
   const deletedLogPaths = useRef(new Set<string>());
   const deleteInFlight = useRef<string | null>(null);
@@ -199,7 +213,17 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
     try {
       const nextLogs = await listNativeSavedLogs();
       if (requestId < lastCompletedListing.current) return;
-      setListing({ requestId, logs: nextLogs.filter((log) => !deletedLogPaths.current.has(log.path)) });
+      const visible = nextLogs.filter(log => !deletedLogPaths.current.has(log.path));
+      setListing(previous => {
+        let changed = visible.length !== previous.logs.length;
+        const logs = visible.map((log, index) => {
+          const existing = previous.logs[index];
+          if (existing && sameCapture(existing, log)) return existing;
+          changed = true;
+          return log;
+        });
+        return { requestId, logs: changed ? logs : previous.logs };
+      });
       setError('');
     } catch (reason) {
       if (requestId < lastCompletedListing.current) return;
@@ -276,7 +300,10 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
     finally { setBundleBusy(false); }
   };
 
-  const reviewBundle = async (log: SavedLog) => {
+  const isActiveCapture = useCallback((log: SavedLog) =>
+    log.state === 'capturing' || Boolean(activeLogPath && activeLogPath === log.path), [activeLogPath]);
+
+  const reviewBundle = useCallback(async (log: SavedLog) => {
     if (bundleBusy || isActiveCapture(log)) return;
     setBundleBusy(true); setError('');
     try {
@@ -286,7 +313,7 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
       setBundleError(''); setBundleReview({ log, notes, profiles: loadTelemetryDecoderProfiles(), timing: timing.timingMode });
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Could not prepare the capture for export.'); }
     finally { setBundleBusy(false); }
-  };
+  }, [bundleBusy, isActiveCapture]);
 
   const exportBundle = async (decoderId: string | null) => {
     if (!bundleReview || bundleBusy) return;
@@ -312,14 +339,15 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
     let cancelled = false;
     let settled = false;
     let timer: number | undefined;
-    const searchId = fullSearch ? `full-search-${Date.now()}-${++fullSearchSequence.current}` : undefined;
+    const searchId = `${fullSearch ? 'full' : 'quick'}-search-${Date.now()}-${++searchSequence.current}`;
+    let started = false;
     const cancel = () => {
       if (cancelled || settled) return;
       cancelled = true;
       if (timer !== undefined) window.clearTimeout(timer);
-      if (searchId) void cancelNativeSavedLogSearch(searchId).catch(() => undefined);
+      if (started) void cancelNativeSavedLogSearch(searchId).catch(() => undefined);
     };
-    if (searchId) activeFullSearch.current = { id: searchId, cancel };
+    if (fullSearch) activeFullSearch.current = { id: searchId, cancel };
     // A response describes exactly one query. Drop the prior response before
     // debouncing so its results cannot be rendered under the new query, even
     // if the new native search subsequently fails.
@@ -328,6 +356,7 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
     setSearching(true);
     timer = window.setTimeout(() => {
       const requestId = ++libraryRequestSequence.current;
+      started = true;
       void searchNativeSavedLogs(normalized, fullSearch, searchId)
         .then((response) => {
           if (!cancelled) {
@@ -371,19 +400,6 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
 
   const activeSearch = searchResponse?.query === query.trim() ? searchResponse : null;
   const activeSearchResponse = activeSearch?.response ?? null;
-  const isActiveCapture = (log: SavedLog) =>
-    log.state === 'capturing' || Boolean(activeLogPath && activeLogPath === log.path);
-
-  const matchesStateFilter = (log: SavedLog, filter: LogStateFilter) => {
-    if (filter === 'all') return true;
-    if (filter === 'active') return isActiveCapture(log);
-    if (filter === 'attention') {
-      return !isActiveCapture(log)
-        && (log.state === 'error' || log.state === 'quota-reached' || log.state === 'interrupted');
-    }
-    return !isActiveCapture(log) && log.state !== 'error' && log.state !== 'quota-reached' && log.state !== 'interrupted';
-  };
-
   const latestLogsByPath = useMemo(() => {
     const byPath = new Map(listing.logs.map((log) => [log.path, log]));
     if (activeSearch) {
@@ -396,31 +412,49 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
     return byPath;
   }, [activeSearch, listing]);
   const searchedLogs = useMemo(() => {
-    if (!query.trim()) return logs.filter((log) => !deletedLogPaths.current.has(log.path));
+    if (!query.trim()) return logs;
     return activeSearchResponse?.results
       .map(({ log }) => latestLogsByPath.get(log.path) ?? log)
       .filter((log) => !deletedLogPaths.current.has(log.path)) ?? [];
   }, [activeSearchResponse, latestLogsByPath, logs, query]);
   const searchResultsByPath = useMemo(() => new Map(activeSearchResponse?.results.map((result) => [result.log.path, result]) ?? []), [activeSearchResponse]);
-  const locallyFilteredLogs = useMemo(() => searchedLogs.filter(log => (!favoritesOnly || organization[log.path]?.favorite)
-    && (!tagFilter || organization[log.path]?.tags.includes(tagFilter))
-    && (!notebookQuery.trim() || [notebooks[log.path]?.title, notebooks[log.path]?.notes, ...(organization[log.path]?.tags ?? [])].join(' ').toLowerCase().includes(notebookQuery.trim().toLowerCase()))), [searchedLogs, organization, favoritesOnly, tagFilter, notebookQuery, notebooks]);
+  const notebookNeedle = notebookQuery.trim().toLowerCase();
+  const searchingNotebooks = Boolean(notebookNeedle);
+  const notebookText = useMemo(() => {
+    const text = new Map<string, string>();
+    // Build once when a notebook search starts and reuse as the user types.
+    if (searchingNotebooks) {
+      for (const path of new Set([...Object.keys(notebooks), ...Object.keys(organization)])) {
+        text.set(path, [notebooks[path]?.title, notebooks[path]?.notes, ...(organization[path]?.tags ?? [])].join(' ').toLowerCase());
+      }
+    }
+    return text;
+  }, [notebooks, organization, searchingNotebooks]);
+  const { stateFilterCounts, organizedLogs } = useMemo(() => {
+    const counts = { all: 0, active: 0, completed: 0, attention: 0 };
+    const selected: SavedLog[] = [];
+    for (const log of searchedLogs) {
+      const entry = organization[log.path];
+      if (favoritesOnly && !entry?.favorite) continue;
+      if (tagFilter && !entry?.tags.includes(tagFilter)) continue;
+      if (notebookNeedle && !notebookText.get(log.path)?.includes(notebookNeedle)) continue;
+      const state = isActiveCapture(log) ? 'active'
+        : log.state === 'error' || log.state === 'quota-reached' || log.state === 'interrupted' ? 'attention' : 'completed';
+      counts.all++;
+      counts[state]++;
+      if (stateFilter === 'all' || stateFilter === state) selected.push(log);
+    }
+    if (sort === 'name') selected.sort(compareLogsDeterministically);
+    else if (sort === 'largest') selected.sort((a, b) => b.sizeBytes - a.sizeBytes || compareLogsDeterministically(a, b));
+    else {
+      const times = new Map<SavedLog, number>();
+      for (const log of selected) times.set(log, timestampForSort(log));
+      const direction = sort === 'newest' ? -1 : 1;
+      selected.sort((a, b) => direction * (times.get(a)! - times.get(b)!) || compareLogsDeterministically(a, b));
+    }
+    return { stateFilterCounts: counts, organizedLogs: selected };
+  }, [searchedLogs, organization, favoritesOnly, tagFilter, notebookNeedle, notebookText, isActiveCapture, stateFilter, sort]);
   const tagOptions = useMemo(() => [...new Set([...logs.flatMap(log => organization[log.path]?.tags ?? []), ...(tagFilter ? [tagFilter] : [])])].sort(), [logs, organization, tagFilter]);
-  const stateFilterCounts = useMemo(() => ({
-    all: locallyFilteredLogs.length,
-    active: locallyFilteredLogs.filter((log) => matchesStateFilter(log, 'active')).length,
-    completed: locallyFilteredLogs.filter((log) => matchesStateFilter(log, 'completed')).length,
-    attention: locallyFilteredLogs.filter((log) => matchesStateFilter(log, 'attention')).length,
-  }), [locallyFilteredLogs, activeLogPath]);
-  const organizedLogs = useMemo(() => {
-    const organize = locallyFilteredLogs.filter((log) => matchesStateFilter(log, stateFilter));
-    return organize.sort((left, right) => {
-      if (sort === 'name') return compareLogsDeterministically(left, right);
-      if (sort === 'largest') return right.sizeBytes - left.sizeBytes || compareLogsDeterministically(left, right);
-      const timeDifference = timestampForSort(left) - timestampForSort(right);
-      return (sort === 'newest' ? -timeDifference : timeDifference) || compareLogsDeterministically(left, right);
-    });
-  }, [locallyFilteredLogs, stateFilter, sort, activeLogPath]);
   useEffect(() => {
     const path = organizationFocusPath.current || editingOrganizationPath;
     if (path && !organizedLogs.some(log => log.path === path)) {
@@ -429,7 +463,11 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
     }
     organizationFocusPath.current = '';
   }, [organizedLogs, editingOrganizationPath]);
-  const activeCount = [...latestLogsByPath.values()].filter(isActiveCapture).length;
+  const activeCount = useMemo(() => {
+    let count = 0;
+    for (const log of latestLogsByPath.values()) if (isActiveCapture(log)) count++;
+    return count;
+  }, [latestLogsByPath, isActiveCapture]);
   const hasActiveOrganization = stateFilter !== 'all' || sort !== 'newest' || favoritesOnly || !!tagFilter || !!notebookQuery;
 
   const resetOrganization = () => {
@@ -440,7 +478,7 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
     setNotebookQuery('');
   };
 
-  const openLog = async (log: SavedLog) => {
+  const openLog = useCallback(async (log: SavedLog) => {
     if (deletedLogPaths.current.has(log.path) || openingInFlight.current.has(log.path)) return;
     openingInFlight.current.add(log.path);
     setOpeningPaths((current) => new Set(current).add(log.path));
@@ -463,9 +501,9 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
         return next;
       });
     }
-  };
+  }, []);
 
-  const copy = async (value: string, message: string) => {
+  const copy = useCallback(async (value: string, message: string) => {
     try {
       await copyText(value);
       setNotice(message);
@@ -473,9 +511,9 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
     } catch {
       setError('Your system did not allow BaudTide to copy to the clipboard.');
     }
-  };
+  }, []);
 
-  const saveCopy = async (log: SavedLog) => {
+  const saveCopy = useCallback(async (log: SavedLog) => {
     if (deletedLogPaths.current.has(log.path) || savingInFlight.current.has(log.path)) return;
     savingInFlight.current.add(log.path);
     setSavingPaths((current) => new Set(current).add(log.path));
@@ -495,9 +533,9 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
         return next;
       });
     }
-  };
+  }, []);
 
-  const requestDeletion = (log: SavedLog, trigger: HTMLButtonElement) => {
+  const requestDeletion = useCallback((log: SavedLog, trigger: HTMLButtonElement) => {
     if (isActiveCapture(log)) {
       setError('This capture is still recording. Disconnect its serial session before deleting it.');
       return;
@@ -509,7 +547,34 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
     deleteTrigger.current = trigger;
     setDeletionError('');
     setPendingDeletion(log);
-  };
+  }, [isActiveCapture]);
+
+  const rowActions = useMemo<LogRowActions>(() => ({
+    openLog, saveCopy, copy, requestDeletion, reviewBundle, onReconnectWithSettings, onOpenInVisualize,
+    setEditingOrganizationPath,
+    saveNotebook(log, value) {
+      setNotebooks(saveCaptureNotebook(log.path, value));
+      setNotebookError('');
+      setNotice(`Notebook saved for ${log.sessionName}.`);
+      organizationFocusPath.current = log.path;
+    },
+    favorite(path, value) {
+      try {
+        const next = setCaptureFavorite(path, value);
+        organizationFocusPath.current = path;
+        setOrganization(next);
+        setOrganizationError('');
+      } catch (reason) { reportOrganizationError(reason); }
+    },
+    saveTags(path, text) {
+      try {
+        const next = setCaptureTags(path, text);
+        organizationFocusPath.current = path;
+        setOrganization(next);
+        setOrganizationError('');
+      } catch (reason) { reportOrganizationError(reason); throw reason; }
+    },
+  }), [openLog, saveCopy, copy, requestDeletion, reviewBundle, onReconnectWithSettings, onOpenInVisualize, reportOrganizationError]);
 
   const deleteLog = async (log: SavedLog) => {
     if (deleteInFlight.current) return;
@@ -665,28 +730,107 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
 
     {isLoading || (isSearching && !activeSearchResponse) ? <div className="sd-saved-logs-loading"><LoaderCircle className="sd-spin" size={21} /> {isLoading ? 'Loading local captures…' : fullSearch ? 'Searching and refreshing the local text index…' : 'Searching local captures…'}</div>
       : organizedLogs.length ? <div className="sd-saved-log-list" role="list">
-        {organizedLogs.map((log) => {
-          const searchResult = searchResultsByPath.get(log.path);
-          const firstContentMatch = searchResult?.contentMatches[0];
-          const isOpening = openingPaths.has(log.path);
-          const isSaving = savingPaths.has(log.path);
-          const isActive = isActiveCapture(log);
-          const isBusy = isOpening || isSaving || isDeleting === log.path;
-          const reconnectDefaults = reconnectDefaultsForLog(log);
-          return <div className="sd-saved-log-row" role="listitem" key={log.path}>
-          <div className={`sd-saved-log-icon ${log.state}`}><FileText size={20} /></div>
-           <div className="sd-saved-log-primary"><div className="sd-saved-log-name"><strong>{notebooks[log.path]?.title || log.sessionName}</strong>{log.state === 'capturing' && <span><i /> Capturing now</span>}{log.state === 'error' && <span className="is-error">Ended with error</span>}{log.state === 'quota-reached' && <span className="is-error">Stopped at storage limit</span>}{log.state === 'interrupted' && <span className="is-muted">Capture interrupted</span>}</div><p>{log.port ? `${log.port} · ${log.baudRate?.toLocaleString()} baud` : log.metadataAvailable ? 'Connection metadata unavailable' : 'Legacy capture · metadata unavailable'}</p><small>{notebooks[log.path]?.title ? `${log.sessionName} · ` : ''}{log.fileName}</small>{firstContentMatch?.snippet && <mark className="sd-saved-log-match">{firstContentMatch.snippet}</mark>}{searchResult && searchResult.contentMatchCount > 1 && <small className="sd-saved-log-match-count">{searchResult.contentMatchCount} content matches in searched bytes</small>}</div>
-          <div className="sd-saved-log-meta"><span><Clock3 size={14} /> {formatCapturedAt(log.startedAt ?? log.modifiedAt)}</span><span><HardDrive size={14} /> {formatBytes(log.sizeBytes)}</span>{log.endedAt && <span>Ended {formatCapturedAt(log.endedAt)}</span>}</div>
-          <div className="sd-saved-log-actions">{reconnectDefaults && <button className="sd-secondary-button sd-saved-log-reconnect" type="button" onClick={() => onReconnectWithSettings(reconnectDefaults)} title="Open reconnect setup with this capture's saved settings; no device is opened yet." aria-label={`Reconnect ${log.sessionName} with saved settings. Opens setup and does not open a device yet.`}><Radio size={15} /> Reconnect setup</button>}<button className="sd-secondary-button sd-saved-log-visualize" type="button" onClick={() => onOpenInVisualize(log)} disabled={isDeleting === log.path}><FileText size={15} /> Open in Visualize</button><button className="sd-secondary-button" type="button" onClick={() => void openLog(log)} disabled={isOpening || isDeleting === log.path}>{isOpening ? <LoaderCircle className="sd-spin" size={15} /> : <FileText size={15} />} Preview</button><button className="sd-secondary-button" type="button" onClick={() => void saveCopy(log)} disabled={isSaving || isDeleting === log.path}>{isSaving ? <LoaderCircle className="sd-spin" size={15} /> : <Save size={15} />} Save copy</button><button className="sd-secondary-button" type="button" onClick={() => void reviewBundle(log)} disabled={isActive || isBusy || bundleBusy} title={isActive ? 'Disconnect before exporting a bundle' : 'Review capture bundle'}><Archive size={15} /> Export bundle</button><button className="sd-saved-log-delete" type="button" onClick={(event) => requestDeletion(log, event.currentTarget)} disabled={isActive || isBusy || bundleBusy} title={isActive ? 'Disconnect this active session before deleting its capture' : isBusy ? 'Wait for the current log operation to finish' : 'Delete saved log'} aria-label={`Delete ${log.fileName}`}><Trash2 size={15} /> Delete</button><button className="sd-saved-log-copy" type="button" onClick={() => void copy(log.path, 'Log file path copied.')} disabled={isDeleting === log.path} title="Copy log file path" aria-label={`Copy path for ${log.fileName}`}><Copy size={16} /></button></div>
-          <CaptureNotebook name={log.sessionName} value={notebooks[log.path]} disabled={notebookUnavailable || isBusy} onSave={value => { const next = saveCaptureNotebook(log.path, value); setNotebooks(next); setNotebookError(''); setNotice(`Notebook saved for ${log.sessionName}.`); organizationFocusPath.current = log.path; }} />
-          <CaptureOrganizationControls name={log.sessionName} favorite={organization[log.path]?.favorite ?? false} tags={organization[log.path]?.tags ?? []} disabled={organizationUnavailable || isBusy} editing={editingOrganizationPath === log.path} onEditingChange={editing => setEditingOrganizationPath(editing ? log.path : '')} onFavorite={() => { try { const next = setCaptureFavorite(log.path, !organization[log.path]?.favorite); organizationFocusPath.current = log.path; setOrganization(next); setOrganizationError(''); } catch (reason) { reportOrganizationError(reason); } }} onTags={text => { try { const next = setCaptureTags(log.path, text); organizationFocusPath.current = log.path; setOrganization(next); setOrganizationError(''); } catch (reason) { reportOrganizationError(reason); throw reason; } }} />
-        </div>;
-        })}
+        {organizedLogs.map((log) => <SavedLogRow key={log.path} log={log}
+          searchResult={searchResultsByPath.get(log.path)} isActive={isActiveCapture(log)}
+          isOpening={openingPaths.has(log.path)} isSaving={savingPaths.has(log.path)} isDeleting={isDeleting === log.path}
+          bundleBusy={bundleBusy} notebook={notebooks[log.path]} notebookUnavailable={notebookUnavailable}
+          organization={organization[log.path]} organizationUnavailable={organizationUnavailable}
+          editing={editingOrganizationPath === log.path} actions={rowActions} />)}
       </div> : <section className="sd-saved-logs-empty"><div><FolderOpen size={26} /></div><h2>{logs.length ? searchedLogs.length ? 'No logs match that organization.' : 'No logs match that search.' : 'No saved captures yet.'}</h2><p>{logs.length ? searchedLogs.length ? 'Adjust the state, favorites, or tag filters, or reset organization to show all matching captures.' : 'Clear or adjust the search to see your local capture library.' : 'Start a serial session or explore an example capture without connecting a device.'}</p>{logs.length ? searchedLogs.length ? <button className="sd-secondary-button" type="button" onClick={resetOrganization}>Reset organization</button> : <button className="sd-secondary-button" type="button" onClick={() => setQuery('')}>Clear search</button> : <nav className="bt-bundle-empty-actions" aria-label="Get started"><button className="sd-primary-button" type="button" onClick={onRequestConnection}><Radio size={16} /> Start monitoring</button><button className="sd-secondary-button" type="button" disabled={bundleBusy} onClick={(event) => { examplesTrigger.current = event.currentTarget; setExamplesVisible(true); }}>Try example capture</button></nav>}</section>}
 
-    {selected && <div className="sd-log-preview-backdrop" role="presentation" onMouseDown={() => setSelected(null)}><section className="sd-log-preview" role="dialog" aria-modal="true" aria-label={`${selected.sessionName} log preview`} onMouseDown={(event) => event.stopPropagation()}><header><div><p>RAW LOG PREVIEW</p><h2>{selected.sessionName}</h2><span>{selected.port ?? selected.fileName} · {formatBytes(selected.sizeBytes)}</span></div><button type="button" className="sd-saved-log-copy" aria-label="Close preview" onClick={() => setSelected(null)}><X size={18} /></button></header>{selected.truncated && <div className="sd-log-preview-note"><AlertTriangle size={15} /> Showing the first 1 MB for a responsive preview. The full raw capture remains at the file path below.</div>}<pre>{selected.text || 'The capture has not received any bytes yet.'}</pre><footer><code>{selected.path}</code><div><button className="sd-secondary-button" type="button" onClick={() => void copy(selected.path, 'Log file path copied.')}><FolderOpen size={15} /> Copy path</button><button className="sd-secondary-button" type="button" onClick={() => { onOpenInVisualize(selected); setSelected(null); }}><FileText size={15} /> Open in Visualize</button><button className="sd-primary-button" type="button" onClick={() => void copy(selected.text, 'Preview text copied.')}><Copy size={15} /> Copy preview</button></div></footer></section></div>}
+    {selected && <div className="sd-log-preview-backdrop" role="presentation" onMouseDown={() => setSelected(null)}><section className="sd-log-preview" role="dialog" aria-modal="true" aria-label={`${selected.sessionName} log preview`} onMouseDown={(event) => event.stopPropagation()}><header><div><p>RAW LOG PREVIEW</p><h2>{selected.sessionName}</h2><span>{selected.port ?? selected.fileName} · {formatBytes(selected.sizeBytes)}</span></div><button type="button" className="sd-saved-log-copy" aria-label="Close preview" onClick={() => setSelected(null)}><X size={18} /></button></header>{selected.truncated && <div className="sd-log-preview-note"><AlertTriangle size={15} /> Showing the first 1 MB for a responsive preview. The full raw capture remains at the file path below.</div>}<LogPreviewText text={selected.text} /><footer><code>{selected.path}</code><div><button className="sd-secondary-button" type="button" onClick={() => void copy(selected.path, 'Log file path copied.')}><FolderOpen size={15} /> Copy path</button><button className="sd-secondary-button" type="button" onClick={() => { onOpenInVisualize(selected); setSelected(null); }}><FileText size={15} /> Open in Visualize</button><button className="sd-primary-button" type="button" onClick={() => void copy(selected.text, 'Preview text copied.')}><Copy size={15} /> Copy preview</button></div></footer></section></div>}
     {pendingDeletion && <div className="sd-log-preview-backdrop" role="presentation" onMouseDown={() => !deleteInFlight.current && setPendingDeletion(null)}><section ref={deleteDialog} className="sd-log-delete-confirm" role="alertdialog" aria-modal="true" aria-labelledby="delete-log-title" aria-describedby="delete-log-description" aria-busy={Boolean(isDeleting)} onMouseDown={(event) => event.stopPropagation()}><div className="sd-log-delete-icon"><AlertTriangle size={21} /></div><div><p>DELETE SAVED LOG</p><h2 id="delete-log-title">Delete {pendingDeletion.fileName}?</h2><span id="delete-log-description">This permanently removes the raw capture from BaudTide’s local log library. It cannot be undone.</span></div>{pendingDeletionIsActive && <div className="sd-log-delete-error" role="alert">This capture is recording now. Disconnect its serial session before deleting it.</div>}{deletionError && !pendingDeletionIsActive && <div className="sd-log-delete-error" role="alert">{deletionError}</div>}<div className="sd-log-delete-actions"><button ref={deleteCancelButton} className="sd-secondary-button" type="button" onClick={() => setPendingDeletion(null)} disabled={Boolean(isDeleting)}>Cancel</button><button className="sd-saved-log-delete" type="button" onClick={() => void deleteLog(pendingDeletion)} disabled={Boolean(isDeleting) || pendingDeletionIsActive}>{isDeleting ? <LoaderCircle className="sd-spin" size={15} /> : <Trash2 size={15} />} {isDeleting ? 'Deleting…' : 'Delete log'}</button></div></section></div>}
     {notice && <div className="sd-saved-logs-notice" role="status" aria-live="polite"><Check size={15} /> {notice}</div>}
     {bundleReview && <CaptureBundleReview captureName={bundleReview.log.sessionName} sizeBytes={bundleReview.log.sizeBytes} noteCount={bundleReview.notes.length} timing={bundleReview.timing} profiles={bundleReview.profiles} busy={bundleBusy} error={bundleError} onCancel={() => setBundleReview(null)} onExport={(id) => void exportBundle(id)} />}
   </section>;
 }
+
+type LogRowActions = Pick<SavedLogsScreenProps, 'onReconnectWithSettings' | 'onOpenInVisualize'> & {
+  openLog: (log: SavedLog) => void;
+  saveCopy: (log: SavedLog) => void;
+  reviewBundle: (log: SavedLog) => void;
+  requestDeletion: (log: SavedLog, trigger: HTMLButtonElement) => void;
+  copy: (value: string, message: string) => void;
+  setEditingOrganizationPath: (path: string) => void;
+  saveNotebook: (log: SavedLog, value: CaptureNotebooks[string]) => void;
+  favorite: (path: string, value: boolean) => void;
+  saveTags: (path: string, text: string) => void;
+};
+
+type LogRowProps = {
+  log: SavedLog;
+  searchResult?: SavedLogSearchResult;
+  isActive: boolean;
+  isOpening: boolean;
+  isSaving: boolean;
+  isDeleting: boolean;
+  bundleBusy: boolean;
+  notebook?: CaptureNotebooks[string];
+  notebookUnavailable: boolean;
+  organization?: CaptureOrganizationLibrary[string];
+  organizationUnavailable: boolean;
+  editing: boolean;
+  actions: LogRowActions;
+};
+
+const SavedLogRow = memo(function SavedLogRow({ log, searchResult, isActive, isOpening, isSaving, isDeleting,
+  bundleBusy, notebook, notebookUnavailable, organization, organizationUnavailable, editing, actions }: LogRowProps) {
+  const { openLog, saveCopy, copy, requestDeletion, reviewBundle, onReconnectWithSettings, onOpenInVisualize } = actions;
+  const firstContentMatch = searchResult?.contentMatches[0];
+  const isBusy = isOpening || isSaving || isDeleting;
+  const reconnectDefaults = reconnectDefaultsForLog(log);
+  return <div className="sd-saved-log-row" role="listitem">
+    <div className={`sd-saved-log-icon ${log.state}`}><FileText size={20} /></div>
+    <div className="sd-saved-log-primary">
+      <div className="sd-saved-log-name">
+        <strong>{notebook?.title || log.sessionName}</strong>
+        {log.state === 'capturing' && <span><i /> Capturing now</span>}
+        {log.state === 'error' && <span className="is-error">Ended with error</span>}
+        {log.state === 'quota-reached' && <span className="is-error">Stopped at storage limit</span>}
+        {log.state === 'interrupted' && <span className="is-muted">Capture interrupted</span>}
+      </div>
+      <p>{log.port ? `${log.port} · ${log.baudRate?.toLocaleString()} baud` : log.metadataAvailable ? 'Connection metadata unavailable' : 'Legacy capture · metadata unavailable'}</p>
+      <small>{notebook?.title ? `${log.sessionName} · ` : ''}{log.fileName}</small>
+      {firstContentMatch?.snippet && <mark className="sd-saved-log-match">{firstContentMatch.snippet}</mark>}
+      {searchResult && searchResult.contentMatchCount > 1 && <small className="sd-saved-log-match-count">{searchResult.contentMatchCount} content matches in searched bytes</small>}
+    </div>
+    <div className="sd-saved-log-meta">
+      <span><Clock3 size={14} /> {formatCapturedAt(log.startedAt ?? log.modifiedAt)}</span>
+      <span><HardDrive size={14} /> {formatBytes(log.sizeBytes)}</span>
+      {log.endedAt && <span>Ended {formatCapturedAt(log.endedAt)}</span>}
+    </div>
+    <div className="sd-saved-log-actions">
+      {reconnectDefaults && <button className="sd-secondary-button sd-saved-log-reconnect" type="button" onClick={() => onReconnectWithSettings(reconnectDefaults)} title="Open reconnect setup with this capture's saved settings; no device is opened yet." aria-label={`Reconnect ${log.sessionName} with saved settings. Opens setup and does not open a device yet.`}><Radio size={15} /> Reconnect setup</button>}<button className="sd-secondary-button sd-saved-log-visualize" type="button" onClick={() => onOpenInVisualize(log)} disabled={isDeleting}><FileText size={15} /> Open in Visualize</button>
+      <button className="sd-secondary-button" type="button" onClick={() => void openLog(log)} disabled={isOpening || isDeleting}>{isOpening ? <LoaderCircle className="sd-spin" size={15} /> : <FileText size={15} />} Preview</button>
+      <button className="sd-secondary-button" type="button" onClick={() => void saveCopy(log)} disabled={isSaving || isDeleting}>{isSaving ? <LoaderCircle className="sd-spin" size={15} /> : <Save size={15} />} Save copy</button>
+      <button className="sd-secondary-button" type="button" onClick={() => void reviewBundle(log)} disabled={isActive || isBusy || bundleBusy} title={isActive ? 'Disconnect before exporting a bundle' : 'Review capture bundle'}><Archive size={15} /> Export bundle</button>
+      <button className="sd-saved-log-delete" type="button" onClick={(event) => requestDeletion(log, event.currentTarget)} disabled={isActive || isBusy || bundleBusy} title={isActive ? 'Disconnect this active session before deleting its capture' : isBusy ? 'Wait for the current log operation to finish' : 'Delete saved log'} aria-label={`Delete ${log.fileName}`}><Trash2 size={15} /> Delete</button>
+      <button className="sd-saved-log-copy" type="button" onClick={() => void copy(log.path, 'Log file path copied.')} disabled={isDeleting} title="Copy log file path" aria-label={`Copy path for ${log.fileName}`}><Copy size={16} /></button>
+    </div>
+    <CaptureNotebook name={log.sessionName} value={notebook} disabled={notebookUnavailable || isBusy}
+      onSave={value => actions.saveNotebook(log, value)} />
+    <CaptureOrganizationControls name={log.sessionName} favorite={organization?.favorite ?? false} tags={organization?.tags ?? []}
+      disabled={organizationUnavailable || isBusy} editing={editing}
+      onEditingChange={value => actions.setEditingOrganizationPath(value ? log.path : '')}
+      onFavorite={() => actions.favorite(log.path, !organization?.favorite)}
+      onTags={text => actions.saveTags(log.path, text)} />
+  </div>;
+});
+
+// Leave the full preview in the DOM for selection and find, but let Chromium
+// defer wrapping off-screen groups. Never split a record or a CRLF pair.
+const LogPreviewText = memo(function LogPreviewText({ text }: { text: string }) {
+  if (!text) return <pre>The capture has not received any bytes yet.</pre>;
+  const blocks = [];
+  let start = 0;
+  while (start < text.length) {
+    const newline = text.indexOf('\n', start + 8192);
+    const end = newline < 0 ? text.length : newline + 1;
+    const block = text.slice(start, end);
+    let lines = block.endsWith('\n') ? 0 : 1;
+    for (let i = block.indexOf('\n'); i >= 0; i = block.indexOf('\n', i + 1)) lines++;
+    blocks.push(<span key={start} style={{ containIntrinsicBlockSize: `auto ${Math.max(1, lines)}lh` }}>{block}</span>);
+    start = end;
+  }
+  return <pre>{blocks}</pre>;
+});

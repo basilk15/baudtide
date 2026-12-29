@@ -43,6 +43,27 @@ test('exports and imports exact raw bytes, receive timing and notes', async () =
   assert.deepEqual(result.metadata, metadata);
 });
 
+test('preserves raw bytes and timing across multiple transfer buffers and a partial tail', async () => {
+  const rawPath = path.join(directory, 'multi.log');
+  const timingPath = `${rawPath}.timing`;
+  const destination = path.join(directory, 'multi.btbundle');
+  const records = 32771;
+  const data = Buffer.alloc(records * 19, 0xf1);
+  const times = Buffer.alloc(8 + records * 16);
+  times.write('BTIME001');
+  for (let i = 0; i < records; i++) {
+    data[i * 19] = i % 251;
+    times.writeBigUInt64LE(BigInt((i + 1) * 19), 8 + 16 * i);
+    times.writeBigInt64LE(1767225601000n + BigInt(i), 16 + 16 * i);
+  }
+  await writeFile(rawPath, data);
+  await writeFile(timingPath, times);
+  await exportCaptureBundle({ rawPath, timingPath, destination, metadata });
+  const result = await importCaptureBundle({ source: destination, stagingRoot: directory });
+  assert.deepEqual(await readFile(result.rawPath), data);
+  assert.deepEqual(await readFile(result.timingPath), times);
+});
+
 test('shipped example opens with recorded timing and a note', async () => {
   const example = new URL('./examples/temperature-demo.btbundle', import.meta.url);
   const result = await importCaptureBundle({ source: example, stagingRoot: directory });
