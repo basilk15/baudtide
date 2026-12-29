@@ -1180,17 +1180,16 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
           <div className="sd-monitor-mark"><TerminalSquare size={19} /></div>
           <div><h1>{sessionName}</h1></div>
         </div>
+        <div className="sd-monitor-meta-row">
+          <div className={`sd-monitor-status ${connectionState}`}><StatusIcon className={connectionState === 'reconnecting' ? 'sd-spin' : ''} size={14} /><strong>{connectionCopy.label}</strong>{connectionState !== 'connected' && <span>{connectionCopy.detail}</span>}</div>
+          <div className="sd-monitor-chip"><span>{port}</span><i /> {baudRate.toLocaleString()} baud</div>
+        </div>
         <div className="sd-monitor-header-actions">
-          <button type="button" className="sd-monitor-secondary" onClick={reconnect} disabled={connectionState === 'connected' || isReconnecting}><RotateCw className={isReconnecting ? 'sd-spin' : ''} size={15} /> Reconnect</button>
+          {connectionState !== 'connected' && <button type="button" className="sd-monitor-secondary" onClick={reconnect} disabled={isReconnecting}><RotateCw className={isReconnecting ? 'sd-spin' : ''} size={15} /> Reconnect</button>}
           <button type="button" className="sd-monitor-danger-button" onClick={() => setShowDisconnectConfirm(true)} disabled={connectionState !== 'connected'}><PlugZap size={15} /> Disconnect</button>
           {onClose && <button className="sd-monitor-icon-button" type="button" onClick={() => void close()} aria-label="Close session"><X size={18} /></button>}
         </div>
       </header>
-
-      <div className="sd-monitor-meta-row">
-        <div className={`sd-monitor-status ${connectionState}`}><StatusIcon className={connectionState === 'reconnecting' ? 'sd-spin' : ''} size={14} /><strong>{connectionCopy.label}</strong><span>{connectionCopy.detail}</span></div>
-        <div className="sd-monitor-chip"><span>{port}</span><i /> {baudRate.toLocaleString()} baud</div>
-      </div>
 
       {autoReconnectBlockedReason === 'device-identity' && <aside className="sd-device-recovery" role="status">
         <AlertTriangle size={17} aria-hidden="true" />
@@ -1274,10 +1273,10 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
         </div>
         {isSequenceRunning && <button type="button" className="sd-monitor-danger-button" onClick={() => stopSequenceRef.current?.()}>Stop sequence</button>}
         {isRepeating && <button type="button" className="sd-monitor-danger-button" onClick={() => stopRepeatingRef.current?.()}>Stop command repeat</button>}
-        <div className={`sd-terminal-logging ${nativeSession ? connectionState : 'preview'}`}>
+        {(!nativeSession || isPaused || connectionState !== 'connected') && <div className={`sd-terminal-logging ${nativeSession ? connectionState : 'preview'}`}>
           {nativeSession ? <CaptureIcon className={connectionState === 'reconnecting' ? 'sd-spin' : ''} size={13} /> : <Check size={13} />}
           {nativeSession ? captureCopy.label : 'Browser preview — no local capture'}{isPaused ? <strong> · display paused</strong> : ''}
-        </div>
+        </div>}
         {isFindOpen && (
           <section
             className="sd-terminal-find"

@@ -1,0 +1,362 @@
+/* Page titles and setup actions follow the dashboard across workspaces. */
+.signaldeck-shell .bt-page-heading {
+  align-items: center;
+  margin: 0 0 var(--space-lg);
+  padding: 0;
+  border: 0;
+  gap: var(--space-md);
+}
+
+.signaldeck-shell .bt-page-heading h1 {
+  margin: 0;
+  font: 680 clamp(2rem, 3vw, 2.75rem)/1.12 var(--font-display);
+  color: var(--color-ink);
+  letter-spacing: -.035em;
+}
+
+.signaldeck-shell .bt-page-heading > div:first-child > span {
+  display: block;
+  margin-top: var(--space-xs);
+  color: var(--color-ink-muted);
+  font: 400 var(--text-sm)/1.5 var(--font-body);
+}
+
+.bt-workspace-start {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: var(--space-sm);
+  padding: clamp(2rem, 7vh, 5rem) clamp(1rem, 4vw, 3rem);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-panel);
+  text-align: center;
+}
+
+.bt-start-icon {
+  display: grid;
+  place-items: center;
+  width: 3.25rem;
+  height: 3.25rem;
+  margin-bottom: var(--space-xs);
+  border-radius: var(--radius-panel);
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.bt-workspace-start h2 {
+  margin: 0;
+  font: 650 1.375rem/1.2 var(--font-display);
+  letter-spacing: -.025em;
+  color: var(--color-ink);
+}
+
+.bt-workspace-start p {
+  max-width: 48ch;
+  margin: 0;
+  color: var(--color-ink-muted);
+  font: 400 var(--text-sm)/1.55 var(--font-body);
+}
+
+.bt-start-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-sm);
+  margin-top: var(--space-sm);
+}
+
+.bt-start-actions button { min-height: 44px; }
+
+/* Keep session identity, transport and actions on one row when they fit. */
+.signaldeck-shell .sd-monitor .sd-monitor-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-md);
+  margin-bottom: 0;
+  padding-bottom: var(--space-sm);
+  border-bottom: 0;
+}
+
+.signaldeck-shell .sd-monitor .sd-monitor-heading h1 {
+  font: 650 1.25rem/1.25 var(--font-display);
+  overflow-wrap: anywhere;
+}
+
+.signaldeck-shell .sd-monitor-header .sd-monitor-meta-row {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-md);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.signaldeck-shell .sd-monitor-header .sd-monitor-header-actions { margin-inline-start: auto; }
+.signaldeck-shell .sd-monitor .sd-session-details summary { font-size: var(--text-xs); }
+.signaldeck-shell .sd-monitor .sd-session-details-summary { font-size: var(--text-xs); }
+
+.signaldeck-shell .sd-monitor .sd-terminal-toolbar { flex-wrap: wrap; gap: var(--space-xs); }
+.signaldeck-shell .sd-monitor .sd-terminal-controls { flex-wrap: wrap; gap: var(--space-2xs); }
+.sd-terminal-controls .sd-autoscroll-copy { white-space: nowrap; }
+.sd-terminal-title { flex-wrap: wrap; }
+
+/* Favor the plot over the controls that choose its source. */
+.signaldeck-shell .bt-analysis { padding-top: 0; }
+.signaldeck-shell .bt-analysis-presets {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+
+/* Once the only input is decoded, its selector fits beside saved analysis. */
+.bt-analysis-setup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-sm) var(--space-lg);
+}
+.bt-analysis-setup:not(:empty) { margin-bottom: var(--space-md); }
+.bt-analysis-setup > * { min-width: 0; max-width: 100%; }
+.bt-analysis-setup .bt-decoder-panel { width: 100%; margin-bottom: 0; }
+.bt-analysis-setup .bt-decoder-panel[data-automatic] {
+  width: auto;
+  margin: 0;
+  border: 0;
+  background: transparent;
+}
+.bt-analysis-setup [data-automatic].bt-decoder-panel.is-compact .bt-decoder-launcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  min-height: 0;
+  padding: 0;
+}
+.bt-analysis-setup [data-automatic] .bt-decoder-launcher-copy h2,
+.bt-analysis-setup .bt-analysis-presets > span {
+  font: 550 var(--text-xs)/1.4 var(--font-body);
+  color: var(--color-ink-muted);
+}
+
+.signaldeck-shell .bt-analysis .bt-analysis-toolbar {
+  flex-direction: column;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+}
+.bt-analysis .bt-analysis-toolbar > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-xs);
+}
+.bt-analysis .bt-analysis-toolbar > div:first-child span { margin: 0; overflow-wrap: anywhere; }
+.bt-analysis .bt-analysis-actions { justify-content: flex-start; gap: var(--space-xs); }
+.bt-analysis .bt-telemetry-stack-title { gap: var(--space-2xs) var(--space-sm); }
+.bt-analysis .bt-telemetry-stack-title span,
+.bt-analysis .bt-telemetry-stack-hint { font-family: var(--font-body); }
+
+@container (min-width: 32rem) {
+  .bt-analysis .bt-analysis-compact-select { width: 8.5rem; min-width: 0; }
+}
+@container (max-width: 36rem) {
+  .bt-analysis .bt-analysis-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .bt-analysis .bt-analysis-actions > * { width: 100%; min-width: 0; white-space: normal; }
+  .bt-analysis .bt-analysis-actions > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+
+/* Pairing stays accessible if the last terminal closes while a link exists. */
+.signaldeck-shell .sd-mobile-share-screen .sd-mobile-share-screen-grid[hidden] { display: none; }
+.signaldeck-shell .sd-mobile-share-screen-grid > .sd-mobile-workspace-share:only-child {
+  grid-column: 1 / -1;
+}
+.signaldeck-shell .sd-mobile-share-screen .sd-mobile-share-screen-note {
+  margin: var(--space-lg) 0 0;
+  align-items: baseline;
+}
+.signaldeck-shell .sd-mobile-share-screen .sd-mobile-share-screen-note > svg { align-self: center; }
+.signaldeck-shell .sd-mobile-share-section-heading h2 { font-size: var(--text-md); }
+.signaldeck-shell .sd-mobile-share-screen .sd-mobile-share-session.is-selected {
+  border-color: var(--color-accent);
+  background: color-mix(in oklch, var(--color-accent-soft) 55%, var(--color-surface));
+}
+
+/* Preferences share the same gutters as the rest of the workbench. */
+.signaldeck-shell .sd-preferences {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 0;
+  font-family: var(--font-body);
+  color: var(--color-ink);
+}
+.signaldeck-shell .sd-preferences .sd-settings-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: var(--space-lg);
+}
+
+.sd-preferences .sd-settings-card {
+  margin: 0;
+  align-content: start;
+  padding: var(--space-lg);
+  background: var(--color-surface);
+  box-shadow: none;
+}
+.sd-preferences .sd-settings-card legend {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font-size: var(--text-sm);
+  color: var(--color-ink);
+}
+.sd-preferences legend svg { color: var(--color-accent); }
+.sd-preferences .sd-settings-card label { color: var(--color-ink-soft); font-weight: 500; }
+.sd-preferences .sd-settings-card .sd-field-hint {
+  margin: 0;
+  font-size: var(--text-xs) !important;
+  line-height: 1.5;
+  color: var(--color-ink-muted);
+}
+.sd-preferences .sd-toggle-row { cursor: pointer; position: relative; }
+.sd-preferences .sd-toggle-row input:focus-visible + i { outline: 2px solid var(--color-focus); }
+.sd-preferences .sd-toggle-row input:checked + i { background: var(--color-accent); }
+.sd-preferences .sd-toggle-row input:checked + i::after { background: var(--color-on-accent); }
+
+.bt-theme-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-xs);
+}
+
+.bt-theme-options button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  padding: var(--space-xs);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  color: var(--color-ink-soft);
+  background: var(--color-app-raised);
+  font: 550 var(--text-xs) var(--font-body);
+}
+.bt-theme-options button:hover { border-color: var(--color-ink-muted); }
+.bt-theme-options button[aria-pressed=true] {
+  border-color: var(--color-accent);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+  color: var(--color-ink);
+  background: var(--color-accent-soft);
+}
+
+.bt-theme-sample {
+  display: grid;
+  align-content: center;
+  gap: 5px;
+  width: 100%;
+  height: 3.25rem;
+  padding: 0 10%;
+  border: 1px solid var(--color-border-subtle);
+  border-left: 1rem solid var(--color-surface-raised);
+  border-radius: 3px;
+  background: var(--color-app);
+}
+.bt-theme-sample i { height: 3px; background: var(--color-border); }
+.bt-theme-sample i:first-child { width: 55%; background: var(--color-accent); }
+.bt-theme-sample i:last-child { width: 75%; }
+
+.sd-preferences .sd-storage-settings { grid-column: 1 / -1; }
+.sd-preferences .sd-storage-usage {
+  background: var(--color-app-raised);
+  border-color: var(--color-border-subtle);
+  color: var(--color-ink-soft);
+}
+.sd-preferences .sd-storage-usage:not(.is-warning, .is-critical) strong { color: var(--color-ink); }
+.sd-preferences .sd-storage-usage-heading button { color: var(--color-accent); }
+
+.bt-preferences-footer {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-sm);
+  margin-top: var(--space-lg);
+  padding: var(--space-md) 0;
+  background: var(--color-app);
+  border-top: 1px solid var(--color-border-subtle);
+  z-index: 2;
+}
+.bt-preferences-footer [role=status] { margin-right: auto; color: var(--color-ink-soft); font-size: var(--text-xs); }
+.bt-preferences-footer .sd-settings-actions { margin: 0; }
+.sd-preferences :is(input,button) { scroll-margin-block: 6rem; }
+
+@media (min-width: 1100px) {
+  .sd-preferences .sd-storage-settings { grid-template-columns: 2fr 1fr; }
+  .sd-storage-settings > :is(.sd-storage-usage, .sd-field-hint) { grid-column: 1 / -1; }
+}
+
+@media (max-width: 760px) {
+  .signaldeck-shell .bt-page-heading { align-items: flex-start; }
+  .sd-preferences .sd-settings-card { padding: var(--space-md); }
+  .bt-preferences-footer { position: static; }
+  .bt-theme-sample { border-left-width: .5rem; }
+}
+
+@media (max-width: 480px) {
+  .bt-start-actions, .bt-start-actions button, .bt-preferences-footer .sd-settings-actions { width: 100%; }
+  .bt-theme-options button > svg { display: none; }
+  .signaldeck-shell .sd-monitor .sd-terminal-controls :is(.sd-monitor-icon-button,.sd-monitor-secondary,.sd-autoscroll-toggle) { min-height: 44px; }
+  .signaldeck-shell .sd-monitor .sd-terminal-controls .sd-monitor-icon-button { min-width: 44px; }
+  .sd-preferences .sd-toggle-row { min-height: 44px; }
+}
+
+/* Keep a lone workspace action next to the terminal controls. */
+@media (min-width: 1160px) {
+  .sd-sessions-workspace-header:has(.bt-workspace-save:only-child):not(:has(form, .bt-workspace-status, .sd-session-view-switch)) {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .sd-sessions-workspace-header .bt-workspace-manager:has(.bt-workspace-save:only-child):not(:has(form, .bt-workspace-status)) {
+    grid-column: auto;
+  }
+}
+@media (max-width: 760px) {
+  .signaldeck-shell .sd-monitor .sd-monitor-header-actions { flex-direction: row; flex-wrap: wrap; }
+  .signaldeck-shell .sd-monitor .sd-monitor-header-actions .sd-monitor-danger-button,
+  .signaldeck-shell .sd-monitor .sd-monitor-header-actions .sd-monitor-secondary {
+    width: auto;
+    min-height: 44px;
+  }
+  .signaldeck-shell .sd-monitor .sd-monitor-header-actions .sd-monitor-icon-button { margin-left: auto; }
+  .signaldeck-shell .sd-monitor .sd-monitor-meta-row { flex-direction: row; }
+}
+.signaldeck-shell .sd-preferences .sd-storage-usage :is(.sd-storage-usage-heading span, strong span, p:not(.sd-storage-usage-error)) {
+  font: 400 var(--text-xs)/1.5 var(--font-body);
+  color: var(--color-ink-muted);
+}
+.sd-preferences .sd-storage-usage-heading button { font-size: var(--text-xs); }
+.sd-preferences .sd-storage-usage-heading button:hover { background: var(--color-accent-soft); }
+
+.bt-chart-jump { display: none; }
+@media (max-width: 900px) {
+  .bt-chart-jump {
+    display: inline-block;
+    min-height: 44px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font-size: var(--text-sm);
+    color: var(--color-accent);
+    text-decoration: underline;
+    text-underline-offset: .2em;
+  }
+  .bt-analysis-canvas { scroll-margin-top: 4rem; }
+}
+@container (36rem < width < 46rem) {
+  .bt-analysis-actions :is(.bt-live-toggle, .bt-reset-view) { width: 44px; padding: 0; justify-content: center; }
+  :is(.bt-live-toggle, .bt-reset-view) span { display: none; }
+}

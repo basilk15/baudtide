@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, FolderOpen, HardDrive, LoaderCircle, Leaf, Moon, RefreshCw, RotateCcw, Settings2, Sun } from 'lucide-react';
+import { AlertTriangle, Check, FolderOpen, HardDrive, LoaderCircle, Leaf, Moon, RefreshCw, RotateCcw, Sun, TerminalSquare, Palette } from 'lucide-react';
 import { defaultPreferences, logDirectoryValidationError, type BaudTidePreferences, type DisplayEncoding, type LineEnding } from '../../lib/preferences/preferences';
 import { getNativeCaptureStorageUsage } from '../../lib/serial/serial';
 import { ThemedSelect } from '../ui/ThemedSelect';
@@ -120,31 +120,51 @@ export function PreferencesScreen({ preferences, theme, nativeEnabled, onSave, o
 
   return (
     <section className="sd-preferences" aria-labelledby="preferences-heading">
-      <div className="sd-screen-heading"><span className="sd-section-icon"><Settings2 size={19} /></span><div><h1 id="preferences-heading">Preferences</h1><small>{nativeEnabled ? 'Saved locally in BaudTide’s desktop settings file.' : 'Saved locally in this browser preview when browser storage is available.'}</small></div></div>
+      <header className="bt-page-heading">
+        <div>
+          <h1 id="preferences-heading">Preferences</h1>
+          <span>{nativeEnabled ? 'Settings are saved locally on this computer.' : 'Settings are saved in this browser when storage is available.'}</span>
+        </div>
+      </header>
       <div className="sd-settings-grid">
-        <fieldset className="sd-settings-card" disabled={isSaving}><legend>Serial defaults</legend>
+        <fieldset className="sd-settings-card" disabled={isSaving}><legend><TerminalSquare size={18} aria-hidden="true" /> Serial defaults</legend>
           <label>Default baud rate<ThemedSelect label="Default baud rate" value={String(draft.serial.baudRate)} onChange={(value) => update({ baudRate: Number(value) }, 'serial')} placeholder="Select a baud rate" options={['9600', '57600', '115200', '230400'].map((value) => ({ value, label: `${Number(value).toLocaleString()} baud` }))} /></label>
           <label>Line ending<ThemedSelect label="Line ending" value={draft.serial.lineEnding} onChange={(value) => update({ lineEnding: value as LineEnding }, 'serial')} placeholder="Select line ending" options={[{ value: 'lf', label: 'LF (\\n)' }, { value: 'crlf', label: 'CRLF (\\r\\n)' }, { value: 'cr', label: 'CR (\\r)' }, { value: 'none', label: 'None' }]} /></label>
           <label>Display encoding<ThemedSelect label="Display encoding" value={draft.serial.displayEncoding} onChange={(value) => update({ displayEncoding: value as DisplayEncoding }, 'serial')} placeholder="Select encoding" options={[{ value: 'utf8', label: 'UTF-8' }, { value: 'ascii', label: 'ASCII' }, { value: 'hex', label: 'Hexadecimal' }]} /></label>
           <Toggle label="Show timestamps by default" checked={draft.serial.showTimestamps} onChange={(value) => update({ showTimestamps: value }, 'serial')} />
         </fieldset>
-        <fieldset className="sd-settings-card" disabled={isSaving}><legend>Appearance & reconnect</legend>
-          <div className="sd-theme-setting"><div><strong>Theme</strong><span>Preview now; it is saved with the rest of these preferences.</span></div><div className="sd-theme-switcher" role="group" aria-label="Application theme"><button type="button" className={theme === 'dark' ? 'is-active' : ''} aria-pressed={theme === 'dark'} onClick={() => changeTheme('dark')}><Moon size={14} /> Dark</button><button type="button" className={theme === 'light' ? 'is-active' : ''} aria-pressed={theme === 'light'} onClick={() => changeTheme('light')}><Sun size={14} /> Light</button><button type="button" className={theme === 'sage' ? 'is-active' : ''} aria-pressed={theme === 'sage'} onClick={() => changeTheme('sage')}><Leaf size={14} /> Sage</button></div></div>
+        <fieldset className="sd-settings-card" disabled={isSaving}><legend><Palette size={18} aria-hidden="true" /> Appearance &amp; reconnect</legend>
+          <div className="bt-theme-options" role="group" aria-label="Application theme">
+            {([
+              { id: 'dark', label: 'Dark', Icon: Moon },
+              { id: 'light', label: 'Light', Icon: Sun },
+              { id: 'sage', label: 'Sage', Icon: Leaf },
+            ] as const).map(({ id, label, Icon }) => (
+              <button key={id} type="button" aria-pressed={theme === id} onClick={() => changeTheme(id)}>
+                <span className={`bt-theme-sample theme-${id}`} aria-hidden="true"><i /><i /><i /></span>
+                <Icon size={16} aria-hidden="true" /> {label}
+              </button>
+            ))}
+          </div>
+          <p className="sd-field-hint">Preview a theme, then save to keep it.</p>
           <Toggle label="Reconnect when a device returns" checked={draft.serial.reconnectWhenDeviceReturns} onChange={(value) => update({ reconnectWhenDeviceReturns: value }, 'serial')} />
-        <p className="sd-field-hint">Retry failed device connections. USB devices without a unique ID need a manual check. Intentional disconnects stay disconnected.</p>
+          <p className="sd-field-hint">Only failed connections retry. Devices without a unique USB ID need a manual check.</p>
         </fieldset>
-        <fieldset className="sd-settings-card sd-storage-settings" disabled={isSaving}><legend>Local storage</legend>
+        <fieldset className="sd-settings-card sd-storage-settings" disabled={isSaving}><legend><HardDrive size={18} aria-hidden="true" /> Local storage</legend>
           <label>Log folder<div className="sd-path-control"><input value={draft.storage.logDirectory} onChange={(event) => update({ logDirectory: event.target.value }, 'storage')} placeholder="Use BaudTide's default log location" aria-invalid={Boolean(logDirectoryError)} aria-describedby={logDirectoryError ? 'log-folder-error' : undefined} readOnly={nativeEnabled} /><button type="button" aria-label="Choose log folder" title={nativeEnabled ? 'Choose log folder' : 'Folder picker is available in the desktop app'} onClick={() => void chooseDirectory()} disabled={!nativeEnabled || isChoosingDirectory}>{isChoosingDirectory ? <LoaderCircle className="sd-spin" size={17} /> : <FolderOpen size={17} />}</button></div>{logDirectoryError && <small className="sd-preferences-field-error" id="log-folder-error">{logDirectoryError}</small>}</label>
           <label>Storage limit<ThemedSelect label="Storage limit" value={String(draft.storage.storageLimitBytes)} onChange={(value) => update({ storageLimitBytes: Number(value) }, 'storage')} placeholder="Select a storage limit" options={storageLimits.map((limit) => ({ value: String(limit.value), label: limit.label }))} /></label>
           {nativeEnabled ? <div className={`sd-storage-usage${storageLimitReached ? ' is-critical' : storageLimitNear ? ' is-warning' : ''}`} aria-live="polite">
             <div className="sd-storage-usage-heading"><span><HardDrive size={15} /> Stored captures</span><button type="button" onClick={() => void refreshStorageUsage()} disabled={isRefreshingStorage}>{isRefreshingStorage ? <LoaderCircle className="sd-spin" size={14} /> : <RefreshCw size={14} />} Refresh</button></div>
             {storageError ? <p className="sd-storage-usage-error"><AlertTriangle size={14} /> {storageError}</p> : storedBytes === null ? <p>Checking local capture usage…</p> : <><strong>{formatBytes(storedBytes)} <span>of {formatBytes(draft.storage.storageLimitBytes)} hard limit</span></strong><progress className="sd-storage-meter" value={storageUsagePercent ?? 0} max={100} aria-label={`${formatBytes(storedBytes)} of ${formatBytes(draft.storage.storageLimitBytes)} storage limit`} /><p>{storageLimitReached ? 'The hard limit has been reached. New and active captures stop before exceeding it.' : storageLimitNear ? 'Approaching the hard limit. Review saved logs or choose a larger limit before a long capture.' : 'Usage includes raw captures, receive timing, and bytes buffered by active sessions.'}</p></>}
           </div> : <p className="sd-field-hint">Capture usage is available in the BaudTide desktop app.</p>}
-          <p className="sd-field-hint">The folder is used for new desktop-session logs. The limit is enforced without trimming or deleting existing raw logs; reducing it can stop active captures.</p>
+          <p className="sd-field-hint">New captures use this folder. Lowering the limit can stop active captures. Existing logs are kept.</p>
         </fieldset>
       </div>
-      {saveError && <p className="sd-preferences-save-error" role="alert">{saveError}</p>}
-      <div className="sd-settings-actions"><button className="sd-secondary-button" type="button" disabled={isSaving} onClick={() => { const reset = defaultPreferences(); onThemePreview(reset.appearance.theme); void persist(reset, 'Defaults restored and saved.'); }}><RotateCcw size={16} /> Reset settings</button><button className="sd-primary-button" type="button" disabled={isSaving || Boolean(logDirectoryError)} onClick={() => void persist({ ...draft, appearance: { theme } }, nativeEnabled ? 'Preferences saved locally.' : 'Preferences saved in this browser preview.')}>{isSaving ? <><LoaderCircle className="sd-spin" size={16} /> Saving…</> : notice ? <><Check size={16} /> {notice}</> : 'Save preferences'}</button></div>
+      <footer className="bt-preferences-footer">
+        {saveError && <p className="sd-preferences-save-error" role="alert">{saveError}</p>}
+        {notice && <span role="status">{notice}</span>}
+        <div className="sd-settings-actions"><button className="sd-secondary-button" type="button" disabled={isSaving} onClick={() => { const reset = defaultPreferences(); onThemePreview(reset.appearance.theme); void persist(reset, 'Defaults restored and saved.'); }}><RotateCcw size={16} /> Reset settings</button><button className="sd-primary-button" type="button" disabled={isSaving || Boolean(logDirectoryError)} onClick={() => void persist({ ...draft, appearance: { theme } }, nativeEnabled ? 'Preferences saved locally.' : 'Preferences saved in this browser preview.')}>{isSaving ? <><LoaderCircle className="sd-spin" size={16} /> Saving…</> : <><Check size={16} /> Save preferences</>}</button></div>
+      </footer>
     </section>
   );
 }

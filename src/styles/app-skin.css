@@ -1862,7 +1862,7 @@ button:disabled,
   }
 }
 
-@media (min-width: 761px) and (max-width: 1200px) {
+@media (min-width: 761px) and (max-width: 1360px) {
   .signaldeck-topbar .signaldeck-preview-label,
   .signaldeck-topbar .sd-command-trigger > :is(span, kbd) {
     display: none;
@@ -2265,7 +2265,7 @@ button:disabled,
   color: var(--color-ink-muted);
 }
 
-@media (max-width: 1200px) {
+@media (max-width: 1360px) {
   .signaldeck-shell .sd-profile-trigger > span { display: none; }
   .signaldeck-shell .sd-profile-trigger { width: 38px; padding: 0; justify-content: center; }
 }

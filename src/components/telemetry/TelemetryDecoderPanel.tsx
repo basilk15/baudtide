@@ -290,18 +290,19 @@ export function TelemetryDecoderPanel({ sources, preferredSourceId, onApply, onP
     return null;
   }
 
-  return <section className={`bt-decoder-panel${isOpen ? ' is-open' : ' is-compact'}${hasUnmappedNumericData ? ' is-needs-setup' : ''}`} aria-labelledby="telemetry-decoder-title">
+  const automatic = !isOpen && sources.length === 1 && !appliedProfile && !!targetSource.detectedFieldCount;
+  return <section data-automatic={automatic || undefined} className={`bt-decoder-panel${isOpen ? ' is-open' : ' is-compact'}${hasUnmappedNumericData ? ' is-needs-setup' : ''}`} aria-labelledby="telemetry-decoder-title">
     <div className="bt-decoder-launcher">
       <span className="bt-decoder-panel-icon" aria-hidden="true"><Code2 size={18} /></span>
       <div className="bt-decoder-launcher-copy">
-        <h2 id="telemetry-decoder-title">{launcherTitle}</h2>
-        <p>{launcherDescription}</p>
-        {sources.length === 1 && <span className="bt-decoder-source"><b>{targetSource?.kind === 'live' ? 'Terminal' : 'Capture'}</b> · {targetSource?.name}</span>}
+        <h2 id="telemetry-decoder-title">{automatic ? 'Decoder' : launcherTitle}</h2>
+        {!automatic && <p>{launcherDescription}</p>}
+        {!automatic && sources.length === 1 && <span className="bt-decoder-source"><b>{targetSource?.kind === 'live' ? 'Terminal' : 'Capture'}</b> · {targetSource?.name}</span>}
       </div>
       <div className="bt-decoder-launcher-actions">
         {sources.length > 1 && <div className="bt-decoder-mode-control"><span>Decode source</span><ThemedSelect value={targetSource?.id ?? ''} options={sources.map((source) => ({ value: source.id, label: source.name }))} placeholder="Choose a source" label="Decoder source" onChange={setTargetId} disabled={busy} /></div>}
         <div className="bt-decoder-mode-control">
-          <span>Decoder mode</span>
+          {!automatic && <span>Decoder mode</span>}
           <ThemedSelect value={decoderMode} options={decoderModeOptions} placeholder="Choose a decoder mode" label="Decoder mode" onChange={chooseDecoderMode} disabled={busy} />
         </div>
         {isOpen && <button className="bt-decoder-collapse" type="button" aria-controls="telemetry-decoder-editor" onClick={() => setOpen(false)}>Hide setup</button>}

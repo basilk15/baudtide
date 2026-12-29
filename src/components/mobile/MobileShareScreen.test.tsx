@@ -107,3 +107,18 @@ it('keeps a late create response with the terminal that started it', async () =>
   await clickButton('Board A');
   expect(links()).toEqual([workspaceShare.url, shareA.url]);
 });
+
+it('keeps a workspace link manageable after the last terminal closes', async () => {
+  const connect = vi.fn();
+  await act(async () => root.render(
+    <MobileShareScreen nativeEnabled sessions={[]} selectedSessionId={null} onSelectSession={() => {}}
+      onRequestConnection={connect} />,
+  ));
+  expect(links()).toEqual([workspaceShare.url]);
+  const revoke = host.querySelector('[aria-label="Revoke workspace link"]');
+  expect(revoke).not.toBeNull();
+  expect(revoke?.closest('[hidden]')).toBeNull();
+  expect(host.querySelector('.sd-mobile-share-terminal-card')).toBeNull();
+  await clickButton('New terminal');
+  expect(connect).toHaveBeenCalledOnce();
+});

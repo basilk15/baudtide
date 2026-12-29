@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, ShieldCheck, Smartphone, TerminalSquare } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Radio, ShieldCheck, Smartphone, TerminalSquare } from 'lucide-react';
+import { WorkspaceStart } from '../ui/WorkspaceStart';
 import { MobileCompanionPreview } from './MobileCompanionPreview';
 import { MobileSharePanel, type MobileSharePanelState, WorkspaceMobileSharePanel } from './MobileSharePanel';
 import type { MonitorConnectionState } from '../terminal/LiveMonitor';
@@ -18,6 +19,7 @@ type MobileShareScreenProps = {
   nativeEnabled: boolean;
   sessions: MobileShareSession[];
   selectedSessionId: string | null;
+  onRequestConnection?: () => void;
   onSelectSession: (sessionId: string) => void;
 };
 
@@ -28,7 +30,7 @@ function connectionLabel(state: MonitorConnectionState) {
   return 'Disconnected';
 }
 
-export function MobileShareScreen({ nativeEnabled, sessions, selectedSessionId, onSelectSession }: MobileShareScreenProps) {
+export function MobileShareScreen({ nativeEnabled, sessions, selectedSessionId, onSelectSession, onRequestConnection }: MobileShareScreenProps) {
   const selectedSession = sessions.find((session) => session.id === selectedSessionId);
   const activeSessionCount = sessions.filter((session) => session.native && session.connectionState === 'connected').length;
   const [terminalShare, setTerminalShare] = useState<{ sessionId: string | null; state: MobileSharePanelState } | null>(null);
@@ -47,31 +49,36 @@ export function MobileShareScreen({ nativeEnabled, sessions, selectedSessionId, 
 
   return (
     <section className="sd-mobile-share-screen" aria-label="Mobile share workspace">
-      <header className="sd-mobile-share-screen-header">
-        <div className="sd-mobile-share-screen-heading">
-          <div className="sd-mobile-share-screen-icon"><Smartphone size={22} aria-hidden="true" /></div>
-          <div>
-            <h1>Mobile share</h1>
-            <span>Pair a phone with a live serial feed.</span>
-          </div>
+      <header className="sd-mobile-share-screen-header bt-page-heading">
+        <div>
+          <h1>Mobile share</h1>
+          <span>Pair a phone with one terminal or your whole workspace.</span>
         </div>
-        <div className="sd-mobile-share-screen-status">
+        {sessions.length > 0 && <div className="sd-mobile-share-screen-status">
           <span><i className={activeSessionCount ? 'is-active' : ''} /> {activeSessionCount} active</span>
-          <small>Same network</small>
-        </div>
+        </div>}
       </header>
+
+      {!sessions.length && <WorkspaceStart
+        icon={Smartphone}
+        title={nativeEnabled ? 'Open a terminal to share' : 'Share from the desktop app'}
+        description="Connect a device, create a link, then scan the QR code with a phone on the same network.">
+        {nativeEnabled && onRequestConnection && <button className="sd-primary-button" type="button" onClick={onRequestConnection}>
+          <Radio size={17} aria-hidden="true" /> New terminal
+        </button>}
+      </WorkspaceStart>}
 
       <div className="sd-mobile-share-screen-note">
         <ShieldCheck size={17} aria-hidden="true" />
-        <div><strong>Read-only by default</strong><span>Devices must be on the same network.</span></div>
+        <div><strong>Read-only by default</strong><span>Only share links with people you trust on your local network.</span></div>
       </div>
 
-      <section className="sd-mobile-share-session-picker" aria-labelledby="mobile-share-session-heading">
+      {sessions.length > 0 && <section className="sd-mobile-share-session-picker" aria-labelledby="mobile-share-session-heading">
         <div className="sd-mobile-share-section-heading">
-          <div><h2 id="mobile-share-session-heading">Choose a terminal</h2><span>Source for the phone view.</span></div>
+          <div><h2 id="mobile-share-session-heading">Choose a terminal</h2></div>
           <span>{sessions.length} open</span>
         </div>
-        {sessions.length ? <div className="sd-mobile-share-session-list">
+        <div className="sd-mobile-share-session-list">
           {sessions.map((session) => {
             const isSelected = session.id === selectedSessionId;
             return <button
@@ -86,22 +93,20 @@ export function MobileShareScreen({ nativeEnabled, sessions, selectedSessionId, 
               {isSelected ? <Check size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
             </button>;
           })}
-        </div> : <div className="sd-mobile-share-session-empty">
-          <TerminalSquare size={17} aria-hidden="true" />
-          <span><strong>No terminals open</strong><small>{nativeEnabled ? 'Open a live terminal to share one feed.' : 'Open the desktop app to share a serial feed.'}</small></span>
-        </div>}
-      </section>
+        </div>
+      </section>}
 
-      <div className="sd-mobile-share-screen-grid">
+      {/* Keep polling for existing workspace links even when the last terminal closes. */}
+      <div className="sd-mobile-share-screen-grid" hidden={!sessions.length && !workspaceShareState?.active && !workspaceShareState?.notice}>
         <WorkspaceMobileSharePanel nativeEnabled={nativeEnabled} activeSessionCount={activeSessionCount} onStateChange={onWorkspaceShareStateChange} />
 
-        <section className="sd-mobile-share-terminal-card" aria-labelledby="mobile-share-terminal-heading">
+        {sessions.length > 0 && <section className="sd-mobile-share-terminal-card" aria-labelledby="mobile-share-terminal-heading">
           <div className="sd-mobile-share-terminal-heading">
             <div className="sd-mobile-share-selected-session">
               <div className="sd-mobile-share-terminal-icon"><TerminalSquare size={18} aria-hidden="true" /></div>
               <div>
                 <h2 id="mobile-share-terminal-heading">{selectedSession?.sessionName ?? 'Terminal link'}</h2>
-                <span>{selectedSession ? `${selectedSession.port} · ${connectionLabel(selectedSession.connectionState)}` : 'Share one serial feed with a phone.'}</span>
+                <span>{selectedSession ? selectedSession.port : 'Share one serial feed with a phone.'}</span>
               </div>
             </div>
             {selectedSession && <span className={`sd-mobile-share-terminal-status ${selectedSession.connectionState}`}><i />{connectionLabel(selectedSession.connectionState)}</span>}
@@ -116,10 +121,10 @@ export function MobileShareScreen({ nativeEnabled, sessions, selectedSessionId, 
             onStateChange={onTerminalShareStateChange}
           /> : <div className="sd-mobile-share-terminal-empty">
             <Smartphone size={19} aria-hidden="true" />
-            <strong>{sessions.length ? 'No terminal selected' : 'Waiting for a terminal'}</strong>
-            {sessions.length > 0 && <span>Select one above to manage its pairing link.</span>}
+            <strong>No terminal selected</strong>
+            <span>Select one above to manage its pairing link.</span>
           </div>}
-        </section>
+        </section>}
       </div>
 
       <details className="sd-mobile-share-preview-disclosure">

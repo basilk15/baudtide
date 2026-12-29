@@ -30,7 +30,8 @@ import { defaultPreferences, loadPreferences, savePreferences, type AppTheme, ty
 import { loadAnalysisWorkspaces } from './lib/workspaces/analysisWorkspaces';
 import { stableTerminalSessionIdentity, type SavedSessionWorkspace, type TerminalLayout } from './lib/workspaces/sessionWorkspaces';
 import { isDesktopRuntime } from './lib/desktop';
-import { Leaf, Moon, Radio, Sun, TerminalSquare, X } from 'lucide-react';
+import { WorkspaceStart } from './components/ui/WorkspaceStart';
+import { FolderOpen, Leaf, Moon, Radio, Sun, TerminalSquare, X } from 'lucide-react';
 import baudTideMark from './assets/signaldeck-mark.png';
 import './styles/light-theme.css';
 import './styles/theme-toggle.css';
@@ -1016,7 +1017,7 @@ function App() {
         {page !== 'sessions' && (page === 'preferences' ? <PreferencesScreen preferences={preferences} theme={theme} nativeEnabled={nativeRuntime} onSave={saveAppPreferences} onThemePreview={previewTheme} onChooseLogDirectory={chooseLogDirectory} />
           : page === 'help' ? <HelpFeedbackPanel nativeEnabled={nativeRuntime} openSessionCount={sessions.length} activeSessionCount={sessions.filter((session) => session.native && session.connectionState === 'connected').length} />
             : page === 'logs' ? <SavedLogsScreen initiallyShowExamples={openCaptureExamples} nativeEnabled={nativeRuntime} activeLogPath={activeLogPath} onRequestConnection={openConnectionDialog} onReconnectWithSettings={openReconnectSetup} onOpenInVisualize={(log) => { setVisualizeCapturePath(log.path); navigate('visualize'); }} />
-              : page === 'mobile' ? <MobileShareScreen nativeEnabled={nativeRuntime} sessions={sessions.map<MobileShareSession>((session) => ({ id: session.id, sessionName: session.sessionName, port: session.port, native: session.native, connectionState: session.connectionState }))} selectedSessionId={selectedSessionId} onSelectSession={setSelectedSessionId} />
+              : page === 'mobile' ? <MobileShareScreen onRequestConnection={openConnectionDialog} nativeEnabled={nativeRuntime} sessions={sessions.map<MobileShareSession>((session) => ({ id: session.id, sessionName: session.sessionName, port: session.port, native: session.native, connectionState: session.connectionState }))} selectedSessionId={selectedSessionId} onSelectSession={setSelectedSessionId} />
               : page === 'visualize' ? null
               : isWelcomeVisible ? <WelcomeScreen nativeEnabled={nativeRuntime} onConnect={openConnectionDialog} onExplore={() => setWelcomeVisible(false)} onBrowseExamples={browseCaptureExamples} />
                 : <PortDiscoveryDashboard nativeEnabled={nativeRuntime} onScan={listNativeSerialPorts} onConnect={openConnectionDialog} onRequestConnection={openConnectionDialog} />)}
@@ -1085,8 +1086,8 @@ function SessionsWorkspace({ onStorageWarning, storageLimit, logDirectory, onSto
   };
 
   return <section ref={workspaceRef} className="sd-sessions-workspace" aria-label="Live terminal workspace">
-    <header className="sd-sessions-workspace-header">
-      <div><h1>Live terminal</h1><span>Read serial output and send commands to connected devices.</span></div>
+    <header className="sd-sessions-workspace-header bt-page-heading">
+      <div><h1>Live terminal</h1><span>Monitor serial output and send commands.</span></div>
       {sessions.length > 0 && <div className="sd-sessions-workspace-actions">
         {showViewControl && <div className="sd-session-view-switch" role="group" aria-label="Terminal layout">
           <button type="button" className={view === 'tabs' ? 'is-selected' : ''} aria-pressed={view === 'tabs'} onClick={() => setView('tabs')}>Tabs</button>
@@ -1105,14 +1106,15 @@ function SessionsWorkspace({ onStorageWarning, storageLimit, logDirectory, onSto
       }))} selectedSessionId={selectedSessionId} onApply={applySavedWorkspace} onRestore={onRestoreWorkspace} restoreBusy={restoreBusy} />
     </header>
     <CaptureStorageBanner onWarning={onStorageWarning} nativeEnabled={nativeRuntime} limit={storageLimit} directory={logDirectory} stoppedCount={sessions.filter((session) => session.autoReconnectBlockedReason === 'storage-limit').length} onSettings={onStorageSettings} onLogs={onSavedLogs} onRetry={async () => { const failures: string[] = []; for (const session of sessions.filter((s) => s.autoReconnectBlockedReason === 'storage-limit')) { try { await onReconnect(session.id); } catch (error) { failures.push(`${session.sessionName}: ${error instanceof Error ? error.message : String(error)}`); } } if (failures.length) throw new Error(failures.join(' · ')); }} />
-    {!sessions.length && <article className="sd-sessions-empty-panel">
-      <div className="sd-sessions-empty-icon" aria-hidden="true"><TerminalSquare size={24} /></div>
-      <div>
-        <h2>{nativeRuntime ? 'Connect your first device' : 'Try a terminal in the browser'}</h2>
-        <p>{nativeRuntime ? 'Choose a serial port to start monitoring and record a local capture.' : 'Explore terminal setup here. Open the desktop app to read and record a serial stream.'}</p>
-      </div>
-      <button ref={newTerminalButtonRef} className="sd-primary-button" type="button" onClick={onRequestConnection}><Radio size={16} /> New terminal</button>
-    </article>}
+    {!sessions.length && <WorkspaceStart
+      icon={TerminalSquare}
+      title={nativeRuntime ? 'Connect your first device' : 'Try a terminal in the browser'}
+      description={nativeRuntime
+        ? 'Choose a serial port and baud rate. BaudTide saves a local capture as you monitor.'
+        : 'Explore terminal setup here. Open the desktop app to read and record a serial stream.'}>
+      <button ref={newTerminalButtonRef} className="sd-primary-button" type="button" onClick={onRequestConnection}><Radio size={17} /> New terminal</button>
+      {nativeRuntime && <button className="sd-secondary-button" type="button" onClick={onSavedLogs}><FolderOpen size={17} /> Saved logs</button>}
+    </WorkspaceStart>}
     {sessions.length > 0 && <>
       <div className="sd-session-tabs" role={activeView === 'tiled' ? 'list' : undefined} aria-label={activeView === 'tiled' ? 'Open serial terminals; select one for terminal actions' : undefined}>
         {activeView === 'tabs' && <div className="sd-tablist" role="tablist" aria-label="Open serial terminals"

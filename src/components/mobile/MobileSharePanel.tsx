@@ -482,7 +482,7 @@ export function WorkspaceMobileSharePanel({ nativeEnabled, activeSessionCount, o
       {nativeEnabled && !share && !activeSessionCount && <div className="sd-mobile-share-preview"><Wifi size={17} /><span>Open a serial terminal to create a link.</span></div>}
 
       {canShare && !share && <div className="sd-mobile-workspace-start">
-        <p>One local link shares the {activeSessionCount} active terminal stream{activeSessionCount === 1 ? '' : 's'}.</p>
+        <p>View every active terminal from a single read-only link.</p>
         <button className="sd-primary-button" type="button" onClick={() => void enable()} disabled={isWorking}>
           {isWorking ? <LoaderCircle className="sd-spin" size={16} /> : <QrCode size={16} />} Create workspace link
         </button>

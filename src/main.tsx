@@ -7,6 +7,7 @@ import './styles/app-skin.css';
 import './styles/terminal-workbench.css';
 import './styles/sage-theme.css';
 import './components/mobile/mobile-share-polish.css';
+import './styles/workspace-pages.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

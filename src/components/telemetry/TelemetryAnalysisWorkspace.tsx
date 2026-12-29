@@ -1,3 +1,4 @@
+import { WorkspaceStart } from '../ui/WorkspaceStart';
 import { comparisonReloadOptions } from '../../lib/captures/comparisonReload';
 import { decoderForImportedCapture } from '../../lib/captures/captureBundleRecovery';
 import { CaptureComparisonPanel } from './CaptureComparisonPanel';
@@ -13,6 +14,7 @@ import {
   CirclePlay,
   Download,
   FolderOpen,
+  LineChart,
   LoaderCircle,
   Plus,
   Radio,
@@ -299,6 +301,7 @@ export function TelemetryAnalysisWorkspace({
   const [monitorError, setMonitorError] = useState('');
   const [watchOperationError, setWatchOperationError] = useState('');
   const pageRef = useRef<HTMLElement>(null);
+  const chartRef = useRef<HTMLDivElement>(null);
   const [logs, setLogs] = useState<SavedLog[]>([]);
   const [libraryLoaded, setLibraryLoaded] = useState(false);
   const libraryRefresh = useRef(0);
@@ -1567,33 +1570,58 @@ export function TelemetryAnalysisWorkspace({
     || Boolean(watchRules.length || historyCount || historyError || historyWriteError || monitorError || watchOperationError || desktopSnapshot.interruption);
 
   return <section ref={pageRef} className="bt-analysis" aria-labelledby="visualize-title">
-    <header className="bt-analysis-header">
-      <div><h1 id="visualize-title">Telemetry analysis</h1>{!needsSource && <span>Choose a terminal or capture to inspect its signals. Other terminals keep collecting data.</span>}</div>
+    <header className="bt-analysis-header bt-page-heading">
+      <div>
+        <h1 id="visualize-title">Telemetry analysis</h1>
+        <span>Plot signals and compare captures.</span>
+        {showWorkbench && <button className="bt-chart-jump" type="button" onClick={() => {
+          chartRef.current?.focus({ preventScroll: true });
+          chartRef.current?.scrollIntoView({ block: 'start' });
+        }}>Jump to chart</button>}
+      </div>
       {sourceOptions.length > 0 && <div className="bt-analysis-add-source">
-        <span>Add a saved capture</span>
         <div><ThemedSelect value={sourceChoice} options={sourceOptions} placeholder="Choose a capture" label="Capture to add" disabled={Boolean(loadingPath) || restoringWorkspace} onChange={setSourceChoice} /><button className="sd-primary-button" type="button" disabled={!sourceChoice || Boolean(loadingPath) || restoringWorkspace} onClick={addChosenSource}>{loadingPath ? <LoaderCircle className="sd-spin" size={16} /> : <Plus size={16} />} Add capture</button></div>
-        <small>Open terminals appear automatically in current analysis.</small>
       </div>}
     </header>
 
-    {needsSource && !loadingPath && !restoringWorkspace && <section className="bt-analysis-start" aria-labelledby="analysis-start-title">
-      <h2 id="analysis-start-title">{nativeEnabled ? 'Start with a device or capture' : 'Open BaudTide desktop to visualize telemetry'}</h2>
-      <p>{nativeEnabled
-        ? 'Connect a device to start a live terminal and record a capture, or try an example from Saved logs.'
-        : 'Serial connections and local captures are available in the desktop app. Open Visualize there to inspect a terminal or saved capture.'}</p>
-      {nativeEnabled && <div className="bt-analysis-start-actions">
-        <button className="sd-primary-button" type="button" onClick={onRequestConnection}><Radio size={16} aria-hidden="true" /> Connect a device</button>
-        {onBrowseExamples && <button className="sd-secondary-button" type="button" onClick={onBrowseExamples}>Browse examples</button>}
-      </div>}
+    {needsSource && !loadingPath && !restoringWorkspace && <section className="bt-analysis-start">
+      <WorkspaceStart
+        icon={LineChart}
+        title={nativeEnabled ? 'Start with a device or capture' : 'Open BaudTide desktop to visualize telemetry'}
+        description={nativeEnabled
+          ? 'Connect a device to plot numeric fields as they arrive, or explore a sample recording.'
+          : 'Connect a device or open a saved capture in the desktop app to inspect its signals.'}>
+        {nativeEnabled && <>
+          <button className="sd-primary-button" type="button" onClick={onRequestConnection}><Radio size={17} aria-hidden="true" /> Connect a device</button>
+          {onBrowseExamples && <button className="sd-secondary-button" type="button" onClick={onBrowseExamples}><FolderOpen size={17} /> Browse examples</button>}
+        </>}
+      </WorkspaceStart>
     </section>}
 
-    {(!needsSource || savedLibrary.workspaces.length > 0) && <section className="bt-analysis-presets" aria-label="Saved analysis workspaces">
-      <span>Saved analysis</span>
-      <ThemedSelect compact value={activeWorkspaceId || '__current'} label="Open saved analysis" placeholder="Saved analysis" options={[{ value: '__current', label: 'Current analysis' }, ...savedLibrary.workspaces.map((workspace) => ({ value: workspace.id, label: workspace.name }))]} onChange={chooseAnalysisWorkspace} disabled={exporting || Boolean(loadingPath) || restoringWorkspace || comparisonDraft} />
-      <button className="sd-secondary-button" type="button" disabled={!activeSources.length || exporting || querying || Boolean(loadingPath) || restoringWorkspace || comparisonDraft} onClick={() => { setSavingWorkspace((value) => !value); setWorkspaceName(''); }}><BookmarkPlus size={14} /> Save as…</button>
-      {activeWorkspaceId ? <button className="sd-secondary-button" type="button" disabled={!activeSources.length || exporting || querying || Boolean(loadingPath) || restoringWorkspace || comparisonDraft} onClick={() => saveAnalysisWorkspace(true)}>Update saved analysis</button> : null}
-      {savingWorkspace ? <form onSubmit={(event) => { event.preventDefault(); saveAnalysisWorkspace(); }}><label><span>Workspace name</span><input autoFocus maxLength={80} value={workspaceName} onChange={(event) => setWorkspaceName(event.target.value)} placeholder="e.g. Motor bench" /></label><button className="sd-primary-button" type="submit" disabled={comparisonDraft}>Save analysis</button><button className="sd-secondary-button" type="button" onClick={() => setSavingWorkspace(false)}>Cancel</button></form> : null}
-    </section>}
+    <div className="bt-analysis-setup">
+      {(!needsSource || savedLibrary.workspaces.length > 0) && <section className="bt-analysis-presets" aria-label="Saved analysis workspaces">
+        <span>Saved analysis</span>
+        <ThemedSelect compact value={activeWorkspaceId || '__current'} label="Open saved analysis" placeholder="Saved analysis" options={[{ value: '__current', label: 'Current analysis' }, ...savedLibrary.workspaces.map((workspace) => ({ value: workspace.id, label: workspace.name }))]} onChange={chooseAnalysisWorkspace} disabled={exporting || Boolean(loadingPath) || restoringWorkspace || comparisonDraft} />
+        <button className="sd-secondary-button" type="button" disabled={!activeSources.length || exporting || querying || Boolean(loadingPath) || restoringWorkspace || comparisonDraft} onClick={() => { setSavingWorkspace((value) => !value); setWorkspaceName(''); }}><BookmarkPlus size={14} /> Save as…</button>
+        {activeWorkspaceId ? <button className="sd-secondary-button" type="button" disabled={!activeSources.length || exporting || querying || Boolean(loadingPath) || restoringWorkspace || comparisonDraft} onClick={() => saveAnalysisWorkspace(true)}>Update saved analysis</button> : null}
+        {savingWorkspace ? <form onSubmit={(event) => { event.preventDefault(); saveAnalysisWorkspace(); }}><label><span>Workspace name</span><input autoFocus maxLength={80} value={workspaceName} onChange={(event) => setWorkspaceName(event.target.value)} placeholder="e.g. Motor bench" /></label><button className="sd-primary-button" type="submit" disabled={comparisonDraft}>Save analysis</button><button className="sd-secondary-button" type="button" onClick={() => setSavingWorkspace(false)}>Cancel</button></form> : null}
+      </section>}
+      <TelemetryDecoderPanel
+        preferredSourceId={viewedSource?.id}
+        busy={exporting || restoringWorkspace || Boolean(loadingPath)}
+        sources={activeSources.map<TelemetryDecoderSource>((source) => ({
+          id: source.id,
+          name: analysisSourceLabel(source),
+          detail: source.kind === 'live' && source.name !== source.detail ? `Terminal name: ${source.name}` : source.detail,
+          kind: source.kind,
+          receivedCompleteLineCount: source.snapshot.receivedCompleteLineCount,
+          detectedFieldCount: source.snapshot.fields.length,
+          appliedProfile: source.kind === 'live' ? source.snapshot.decoderProfile : source.decoderProfile,
+        }))}
+        onApply={applyDecoder}
+        onProfileDeleted={removeDeletedDecoderProfile}
+      />
+    </div>
     {comparisonDraft && <p className="bt-analysis-message" role="status">Save or cancel the acceptance check before saving this analysis.</p>}
     {recoveryNotice && <div className="bt-analysis-message" role="alert">{recoveryNotice}</div>}
     {pendingDevices.length || missingCaptures.length ? <div className="bt-analysis-message" role="status"><FolderOpen size={16} /><span>{pendingDevices.length ? `Waiting for saved devices: ${pendingDevices.join(', ')}. Connect the intended device from Live terminal; ambiguous matches stay unassigned. ` : ''}{missingCaptures.length ? `Unavailable captures: ${missingCaptures.join(', ')}.` : ''}</span></div> : null}
@@ -1603,22 +1631,6 @@ export function TelemetryAnalysisWorkspace({
       <div><strong>Watch breach · {activeBreach.fieldKey}</strong><span>{activeBreach.sourceName} · {formatWatchEvent(activeBreach)}</span><time dateTime={activeBreach.timestamp}>Breach {activeBreach.occurrence} · {formatWatchTimestamp(activeBreach.timestamp)}</time><button className="sd-secondary-button bt-breach-inspect" type="button" disabled={Boolean(loadingPath) || exporting || restoringWorkspace} onClick={() => void inspectEvent(breachCaptureEvent(activeBreach))}>Inspect breach</button></div>
       <button type="button" onClick={() => setActiveBreach(null)} aria-label="Dismiss breach alert" title="Dismiss breach alert"><X size={16} /></button>
     </aside> : null}
-
-    <TelemetryDecoderPanel
-      preferredSourceId={viewedSource?.id}
-      busy={exporting || restoringWorkspace || Boolean(loadingPath)}
-      sources={activeSources.map<TelemetryDecoderSource>((source) => ({
-        id: source.id,
-        name: analysisSourceLabel(source),
-        detail: source.kind === 'live' && source.name !== source.detail ? `Terminal name: ${source.name}` : source.detail,
-        kind: source.kind,
-        receivedCompleteLineCount: source.snapshot.receivedCompleteLineCount,
-        detectedFieldCount: source.snapshot.fields.length,
-        appliedProfile: source.kind === 'live' ? source.snapshot.decoderProfile : source.decoderProfile,
-      }))}
-      onApply={applyDecoder}
-      onProfileDeleted={removeDeletedDecoderProfile}
-    />
 
     {libraryError ? <div className="bt-analysis-message is-error" role="alert"><AlertTriangle size={16} /><span>{libraryError}</span><button type="button" onClick={() => setLibraryError('')} aria-label="Dismiss error"><X size={15} /></button></div> : null}
     {loadingPath ? <div className="bt-analysis-message" role="status"><LoaderCircle className="sd-spin" size={16} /><span>Indexing complete capture · {Math.round(loadProgress * 100)}%</span><button type="button" onClick={() => { captureLoad.current?.abort(); restoreGeneration.current += 1; setRestoringWorkspace(false); restoreIntent.current = null; pendingSelections.current.clear(); setPendingDevices([]); setNotice('Capture load cancelled.'); }}>Cancel load</button></div> : null}
@@ -1702,15 +1714,15 @@ export function TelemetryAnalysisWorkspace({
         </div>
       </aside>
 
-      <div className="bt-analysis-canvas">
+      <div className="bt-analysis-canvas" ref={chartRef} tabIndex={-1}>
         <header className="bt-analysis-toolbar">
           <div><h2>{viewedSource?.kind === 'recorded' ? 'Recorded signals' : displayPaused ? 'Paused live traces' : 'Live traces'}</h2><span>{combined.selectedChartKeys.length ? `Plotting ${visibleSources.map(analysisSourceLabel).join('')} · ${combined.selectedChartKeys.length} signals` : 'Select signals from the rail'}</span></div>
           <div className="bt-analysis-actions">
             <div className="bt-analysis-compact-select"><span>View</span><ThemedSelect compact value={chartMode} options={[{ value: 'compare', label: 'Overlay' }, { value: 'lanes', label: 'Separate' }]} placeholder="Overlay" label="Chart presentation" onChange={(value) => setChartMode(value as ChartMode)} /></div>
             <div className="bt-analysis-compact-select"><span>Window</span><ThemedSelect compact value={selectedWindowValue} options={windowOptions} placeholder="All data" label="Chart time window" onChange={chooseWindow} /></div>
             {watchableFields.length || watchRules.length || historyCount || historyError || historyWriteError || monitorError || watchOperationError || desktopSnapshot.interruption ? <button className={`bt-visualize-control bt-analysis-watch-toggle ${watchOpen ? 'is-active' : ''} ${currentBreachCount ? 'has-breach' : ''}`} type="button" onClick={() => setWatchOpen((current) => !current)} aria-expanded={watchOpen} aria-controls="signal-watch-panel"><BellRing size={15} />{watchRules.length ? `Watches · ${watchRules.length}` : 'Watch signals'}</button> : null}
-            {liveSources.length ? <button className={`bt-visualize-control ${displayPaused ? 'is-active' : ''}`} type="button" onClick={toggleDisplayPause}>{displayPaused ? <CirclePlay size={15} /> : <CirclePause size={15} />}{displayPaused ? 'Resume live' : 'Pause live'}</button> : null}
-            <button className="bt-visualize-control" type="button" onClick={resetView}><RotateCcw size={15} /> Reset view</button>
+            {liveSources.length ? <button className={`bt-visualize-control bt-live-toggle ${displayPaused ? 'is-active' : ''}`} type="button" onClick={toggleDisplayPause} aria-label={displayPaused ? 'Resume live' : 'Pause live'} title={displayPaused ? 'Resume live' : 'Pause live'}>{displayPaused ? <CirclePlay size={15} /> : <CirclePause size={15} />}<span>{displayPaused ? 'Resume live' : 'Pause live'}</span></button> : null}
+            <button className="bt-visualize-control bt-reset-view" type="button" onClick={resetView} title="Reset view" aria-label="Reset view"><RotateCcw size={15} /><span>Reset view</span></button>
           </div>
         </header>
 

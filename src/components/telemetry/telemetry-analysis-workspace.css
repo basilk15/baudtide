@@ -42,19 +42,7 @@
   line-height: 1.5;
 }
 
-.bt-analysis-start {
-  margin-bottom: 20px;
-  padding: clamp(20px, 4vw, 40px);
-  border: 1px solid var(--bt-analysis-rule);
-  border-inline-start: 3px solid var(--bt-analysis-aqua);
-  border-radius: 8px;
-  background: var(--bt-analysis-panel);
-}
-
-.bt-analysis-start h2 { margin: 0; font-size: 22px; line-height: 1.25; }
-.bt-analysis-start p { max-width: 57ch; margin: 8px 0 0; color: var(--bt-analysis-soft); font-size: 14px; line-height: 1.55; }
-.bt-analysis-start-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
-.bt-analysis-start-actions button:focus-visible { outline: 2px solid var(--bt-analysis-ink); outline-offset: 3px; }
+.bt-analysis-start { margin-bottom: var(--space-lg); }
 
 .bt-analysis-add-source {
   display: grid;

@@ -521,11 +521,13 @@
 }
 
 .signaldeck-shell .sd-monitor .sd-terminal-line {
-  grid-template-columns: 104px minmax(0, 1fr);
+  grid-template-columns: max-content minmax(0, 1fr);
   gap: var(--space-md);
   padding-inline: var(--space-md);
   line-height: 1.75;
 }
+
+.signaldeck-shell .sd-monitor .no-timestamps .sd-terminal-line { grid-template-columns: minmax(0, 1fr); }
 
 .signaldeck-shell .sd-monitor .sd-terminal-line:hover {
   background: color-mix(in oklch, var(--color-surface) 58%, transparent);
@@ -770,7 +772,7 @@
   }
 
   .signaldeck-shell .sd-monitor .sd-terminal-line {
-    grid-template-columns: 78px minmax(0, 1fr);
+    grid-template-columns: max-content minmax(0, 1fr);
     gap: var(--space-sm);
     padding-inline: var(--space-sm);
   }
