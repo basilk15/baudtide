@@ -98,3 +98,12 @@
 @media (max-width: 760px) {
   .sd-sidebar-expand-tab { display: none; }
 }
+
+.sd-sidebar.is-compact .sd-nav-item,
+.sd-sidebar.is-compact .sd-sidebar-home { gap: 0; }
+
+@media (min-width: 761px) {
+  .sd-sidebar.is-compact ~ .signaldeck-main .signaldeck-topbar {
+    padding-inline-start: var(--space-2xl);
+  }
+}

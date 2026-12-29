@@ -348,3 +348,28 @@
     justify-self: stretch;
   }
 }
+
+.bt-library-disclosure {
+  margin-bottom: var(--space-md);
+  max-width: 100%;
+}
+
+.signaldeck-shell .sd-saved-logs .bt-library-disclosure { white-space: normal; }
+
+.signaldeck-shell .sd-saved-logs-empty {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-panel);
+}
+
+.signaldeck-shell .sd-saved-logs-empty > div {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
+.signaldeck-shell .sd-saved-logs-empty h2 {
+  color: var(--color-ink);
+  font-family: var(--font-display);
+}
+
+.signaldeck-shell .sd-saved-logs-empty p { color: var(--color-ink-soft); }

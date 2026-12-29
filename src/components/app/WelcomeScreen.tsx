@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Activity, FolderOpen, Radio } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
+import { Activity, ChevronRight, FolderOpen, Pause, Play, Radio, Usb } from 'lucide-react';
 import './home-screen.css';
 import { useDocumentVisible } from '../../hooks/useDocumentVisible';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
@@ -8,8 +8,11 @@ type WelcomeScreenProps = { nativeEnabled: boolean; onConnect: () => void; onExp
 
 type ChartPoint = { x: number; y: number };
 
-const chartBounds = { left: 24, right: 656, top: 16, bottom: 292 };
-const sampleCount = 40;
+const chartWidth = 800;
+const chartHeight = 240;
+const sampleCount = 81;
+const frameMs = 100;
+const durationSeconds = 20;
 
 function clamp(value: number, minimum: number, maximum: number) {
   return Math.min(maximum, Math.max(minimum, value));
@@ -19,7 +22,7 @@ function clamp(value: number, minimum: number, maximum: number) {
 function makeTelemetryPoints(frame: number, channel: 'primary' | 'secondary') {
   return Array.from({ length: sampleCount }, (_, index) => {
     const progress = index / (sampleCount - 1);
-    const sample = frame * 0.31 + index * 0.42;
+    const sample = frame * frameMs / 1000 + progress * durationSeconds;
     const primary = .52
       + .155 * Math.sin(sample * 1.16)
       + .11 * Math.sin(sample * .43 + 1.2)
@@ -31,8 +34,8 @@ function makeTelemetryPoints(frame: number, channel: 'primary' | 'secondary') {
       + .018 * Math.sin(sample * 3.08 + .5);
     const value = clamp(channel === 'primary' ? primary : secondary, .09, .91);
     return {
-      x: chartBounds.left + progress * (chartBounds.right - chartBounds.left),
-      y: chartBounds.bottom - value * (chartBounds.bottom - chartBounds.top),
+      x: progress * chartWidth,
+      y: (1 - value) * chartHeight,
     };
   });
 }
@@ -55,53 +58,85 @@ function smoothPath(points: ChartPoint[]) {
   return path;
 }
 
-/** The first-run surface; connection setup itself stays in the shared dialog. */
-export function WelcomeScreen({ nativeEnabled, onConnect, onExplore, onBrowseExamples }: WelcomeScreenProps) {
+function voltage(point: ChartPoint) {
+  return `${((1 - point.y / chartHeight) * 3).toFixed(2)} V`;
+}
+
+function SignalPreview() {
   const [signalFrame, setSignalFrame] = useState(0);
+  const fillId = useId();
+  const [paused, setPaused] = useState(false);
   const documentVisible = useDocumentVisible();
   const reducedMotion = useReducedMotion();
 
   useEffect(() => {
-    if (!documentVisible || reducedMotion) return;
-    const timer = window.setInterval(() => setSignalFrame((frame) => frame + 1), 650);
+    if (!documentVisible || reducedMotion || paused) return;
+    const timer = window.setInterval(() => setSignalFrame((frame) => frame + 1), frameMs);
     return () => window.clearInterval(timer);
-  }, [documentVisible, reducedMotion]);
+  }, [documentVisible, reducedMotion, paused]);
 
   const primaryPoints = makeTelemetryPoints(signalFrame, 'primary');
   const secondaryPoints = makeTelemetryPoints(signalFrame, 'secondary');
   const primaryPath = smoothPath(primaryPoints);
   const secondaryPath = smoothPath(secondaryPoints);
-  const lastPrimaryPoint = primaryPoints[primaryPoints.length - 1];
+  const playbackLabel = paused ? 'Resume signal preview' : 'Pause signal preview';
+
+  return <figure className="bt-home-console">
+    <figcaption className="bt-home-console-header">
+      <Activity size={20} aria-hidden="true" /> Signal preview
+      <small>Simulated data</small>
+      {!reducedMotion && <button type="button" className="sd-icon-control" onClick={() => setPaused(!paused)}
+        aria-label={playbackLabel} title={playbackLabel}>
+        {paused ? <Play size={17} /> : <Pause size={17} />}
+      </button>}
+    </figcaption>
+    <div className="bt-home-chart" aria-hidden="true">
+      <div className="bt-home-volts">{[3, 2, 1, 0].map(value => <span key={value}>{value} V</span>)}</div>
+      <svg viewBox={`0 0 ${chartWidth} ${chartHeight}`} preserveAspectRatio="none" focusable="false">
+        <defs>
+          <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
+            <stop stopColor="var(--color-accent)" stopOpacity=".18" />
+            <stop offset="1" stopColor="var(--color-accent)" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <path className="bt-home-grid" d="M0 0H800M0 80H800M0 160H800M0 240H800M0 0V240M100 0V240M200 0V240M300 0V240M400 0V240M500 0V240M600 0V240M700 0V240M800 0V240" />
+        <path fill={`url(#${fillId})`} d={`${primaryPath} L${chartWidth} ${chartHeight} H0 Z`} />
+        <path className="bt-home-trace-secondary" d={secondaryPath} />
+        <path className="bt-home-trace-primary" d={primaryPath} />
+      </svg>
+      <div className="bt-home-time">{[-20, -15, -10, -5, 0].map(time => <span key={time}>{time} s</span>)}</div>
+    </div>
+    <div className="bt-home-console-footer">
+      <span>Channel A <b>{voltage(primaryPoints[sampleCount - 1])}</b></span>
+      <span>Channel B <b>{voltage(secondaryPoints[sampleCount - 1])}</b></span>
+    </div>
+  </figure>;
+}
+
+/** The first-run surface; connection setup itself stays in the shared dialog. */
+export function WelcomeScreen({ nativeEnabled, onConnect, onExplore, onBrowseExamples }: WelcomeScreenProps) {
   return <section className="bt-home" aria-labelledby="welcome-title">
-    <div className="bt-home-copy">
-      <h1 id="welcome-title" className="bt-home-title">Your serial workbench</h1>
-      <p className="bt-home-intro">Read live serial output, plot telemetry, and review local captures from your bench.</p>
-      {!nativeEnabled && <p className="bt-home-runtime">Open the desktop app to connect hardware. In this browser preview, you can try the terminal setup.</p>}
-      <div className="bt-home-actions">
-        <button className="sd-primary-button" type="button" onClick={onConnect}>
-          <Radio size={18} aria-hidden="true" /> {nativeEnabled ? 'Connect a device' : 'Try terminal setup'}
-        </button>
-        <button className="sd-secondary-button" type="button" onClick={onExplore}>Browse available ports</button>
+    <header className="bt-home-heading">
+      <div>
+        <h1 id="welcome-title" className="bt-home-title">Serial workbench</h1>
+        <p>{nativeEnabled
+          ? 'Monitor live output, plot telemetry, and review captures.'
+          : 'Try the terminal here. Connect hardware in the desktop app.'}</p>
       </div>
-      {nativeEnabled && onBrowseExamples && <button className="bt-home-examples" type="button" onClick={onBrowseExamples}>
-        <FolderOpen size={16} aria-hidden="true" /> Browse example captures
+      <button className="sd-primary-button" type="button" onClick={onConnect}>
+        <Radio size={18} aria-hidden="true" /> {nativeEnabled ? 'Connect a device' : 'Try terminal setup'}
+      </button>
+    </header>
+
+    <SignalPreview />
+
+    <div className="bt-home-actions">
+      <button type="button" onClick={onExplore}>
+        <Usb size={20} aria-hidden="true" /> Browse available ports <ChevronRight size={18} aria-hidden="true" />
+      </button>
+      {nativeEnabled && onBrowseExamples && <button type="button" onClick={onBrowseExamples}>
+        <FolderOpen size={20} aria-hidden="true" /> Browse example captures <ChevronRight size={18} aria-hidden="true" />
       </button>}
     </div>
-
-    <figure className="bt-home-console">
-      <figcaption className="bt-home-console-header">
-        <span><Activity size={18} aria-hidden="true" /> Signal preview</span>
-        <small>Simulated data</small>
-      </figcaption>
-      <div className="bt-home-chart" aria-hidden="true">
-        <svg viewBox="0 0 680 314" focusable="false">
-          <path className="bt-home-grid" d="M24 38H656M24 100H656M24 162H656M24 224H656M24 286H656M104 16V292M224 16V292M344 16V292M464 16V292M584 16V292" />
-          <path className="bt-home-trace-secondary" d={secondaryPath} />
-          <path className="bt-home-trace-primary" d={primaryPath} />
-          <circle className="bt-home-trace-point" cx={lastPrimaryPoint.x} cy={lastPrimaryPoint.y} r="6" />
-        </svg>
-      </div>
-      <div className="bt-home-console-footer"><span>Channel A</span><span>Channel B</span></div>
-    </figure>
   </section>;
 }

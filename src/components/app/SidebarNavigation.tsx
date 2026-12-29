@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   LineChart,
   Menu,
+  Monitor,
   PanelLeftClose,
   PanelLeftOpen,
   Settings2,
@@ -115,6 +116,7 @@ export function SidebarNavigation({
           className={`sd-nav-item ${activePage === id ? 'is-active' : ''}`}
           key={id}
           onClick={() => visit(id)}
+          aria-label={label}
           title={isCompact && !mobile ? label : undefined}
           aria-current={activePage === id ? 'page' : undefined}
         >
@@ -124,10 +126,10 @@ export function SidebarNavigation({
         </button>
       ))}
       <div className="sd-nav-divider" />
-      <button className={`sd-nav-item ${activePage === 'preferences' ? 'is-active' : ''}`} aria-current={activePage === 'preferences' ? 'page' : undefined} onClick={() => { onPreferences?.(); visit('preferences'); }}>
+      <button className={`sd-nav-item ${activePage === 'preferences' ? 'is-active' : ''}`} aria-current={activePage === 'preferences' ? 'page' : undefined} aria-label="Preferences" onClick={() => { onPreferences?.(); visit('preferences'); }}>
         <Settings2 size={18} aria-hidden="true" /><span>Preferences</span>
       </button>
-      <button className={`sd-nav-item ${activePage === 'help' ? 'is-active' : ''}`} aria-current={activePage === 'help' ? 'page' : undefined} onClick={() => { onHelp?.(); visit('help'); }}>
+      <button className={`sd-nav-item ${activePage === 'help' ? 'is-active' : ''}`} aria-current={activePage === 'help' ? 'page' : undefined} aria-label="Help & feedback" onClick={() => { onHelp?.(); visit('help'); }}>
         <CircleHelp size={18} aria-hidden="true" /><span>Help &amp; feedback</span>
       </button>
     </nav>
@@ -145,7 +147,7 @@ export function SidebarNavigation({
           </button>
         </div>
         {menu()}
-        <p className="sd-sidebar-status">Local workspace</p>
+        <p className="sd-sidebar-status"><Monitor size={16} aria-hidden="true" /> Local workspace</p>
       </aside>
       <button
         className={`sd-sidebar-expand-tab ${isCompact ? 'is-visible' : ''}`}
@@ -167,7 +169,7 @@ export function SidebarNavigation({
           <aside ref={drawer} id={drawerId} role="dialog" aria-modal="true" className={`sd-mobile-drawer ${isDrawerOpen ? 'is-open' : 'is-closing'}`} aria-label="Mobile navigation" onMouseDown={(event) => event.stopPropagation()}>
             <div className="sd-drawer-heading"><button className="sd-sidebar-home" type="button" onClick={goHome} aria-label="Go to BaudTide home"><img className="sd-brand-mark" src={baudTideMark} alt="" /><span>baud<span>tide</span></span></button><button className="sd-icon-control" onClick={() => setDrawerOpen(false)} aria-label="Close navigation"><X size={19} /></button></div>
             {menu(true)}
-            <p className="sd-sidebar-status">Local workspace</p>
+            <p className="sd-sidebar-status"><Monitor size={16} aria-hidden="true" /> Local workspace</p>
           </aside>
         </div>
       )}

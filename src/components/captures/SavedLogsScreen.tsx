@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Archive, Check, Clock3, Copy, FileText, FolderOpen, HardDrive, LoaderCircle, Radio, RefreshCw, Save, Search, Trash2, Upload, X } from 'lucide-react';
+import { AlertTriangle, Archive, Check, ChevronDown, ChevronUp, Clock3, Copy, FileText, FolderOpen, HardDrive, LoaderCircle, Radio, RefreshCw, Save, Search, Trash2, Upload, X } from 'lucide-react';
 import { cancelNativeSavedLogSearch, deleteNativeSavedLog, listNativeSavedLogs, readNativeSavedLog, saveNativeSavedLog, searchNativeSavedLogs, type SavedLog, type SavedLogContent, type SavedLogSearchResponse } from '../../lib/serial/serial';
 import type { ConnectionDialogDefaults } from '../connection/ConnectionDialog';
 import { ThemedSelect, type ThemedSelectOption } from '../ui/ThemedSelect';
@@ -118,6 +118,7 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
   const [listing, setListing] = useState<{ requestId: number; logs: SavedLog[] }>({ requestId: 0, logs: [] });
   const { logs } = listing;
   const [query, setQuery] = useState('');
+  const [showEmptyTools, setShowEmptyTools] = useState(false);
   const [fullSearch, setFullSearch] = useState(false);
   const [stateFilter, setStateFilter] = useState<LogStateFilter>('all');
   const [sort, setSort] = useState<LogSort>('newest');
@@ -605,6 +606,10 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
     </section>;
   }
 
+  // Keep saved views accessible even before the first capture. A filtered
+  // result with no matches must still expose the controls to clear filters.
+  const emptyLibrary = !isLoading && !logs.length && !query && !isSearching && !error;
+  const showTools = !emptyLibrary || showEmptyTools;
   return <section className="sd-saved-logs" aria-label="Saved serial logs">
     <header className="sd-saved-logs-header">
       <div><h1>Saved logs</h1><p>Browse and organize local captures. Recording starts with every live terminal.</p></div>
@@ -622,33 +627,40 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
 
     {activeCount > 0 && <section className="sd-active-capture-summary"><span><Radio size={17} /></span><div><strong>{activeCount === 1 ? '1 capture is active' : `${activeCount} captures are active`}</strong><p>Its raw log is already listed below and grows while monitoring continues.</p></div><button type="button" onClick={() => void refresh()}>Update size</button></section>}
 
-    <section className="sd-saved-logs-toolbar">
-      <label className="sd-saved-logs-search"><Search size={17} aria-hidden="true" /><input aria-label="Search metadata and captured content" name="capture-search" autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search metadata and captured content" /></label>
-      <label className="sd-saved-logs-search-scope"><input type="checkbox" checked={fullSearch} onChange={(event) => setFullSearch(event.target.checked)} /><span>Search complete captures</span></label>
-      {isSearching && fullSearch && <button className="sd-secondary-button" type="button" onClick={cancelCompleteSearch}>Cancel search</button>}
-      <span className="sd-saved-logs-count">{isSearching ? 'Searching…' : `${organizedLogs.length} ${organizedLogs.length === 1 ? 'log' : 'logs'}`}</span>
-    </section>
+    {emptyLibrary && <button type="button" className="sd-secondary-button bt-library-disclosure" aria-expanded={showEmptyTools}
+      onClick={() => setShowEmptyTools(!showEmptyTools)}>
+      <Search size={16} aria-hidden="true" /> Search, filters and saved views
+      {showEmptyTools ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
+    </button>}
+    {showTools && <>
+      <section className="sd-saved-logs-toolbar">
+        <label className="sd-saved-logs-search"><Search size={17} aria-hidden="true" /><input aria-label="Search metadata and captured content" name="capture-search" autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search metadata and captured content" /></label>
+        <label className="sd-saved-logs-search-scope"><input type="checkbox" checked={fullSearch} onChange={(event) => setFullSearch(event.target.checked)} /><span>Search complete captures</span></label>
+        {isSearching && fullSearch && <button className="sd-secondary-button" type="button" onClick={cancelCompleteSearch}>Cancel search</button>}
+        <span className="sd-saved-logs-count">{isSearching ? 'Searching…' : `${organizedLogs.length} ${organizedLogs.length === 1 ? 'log' : 'logs'}`}</span>
+      </section>
 
-    <section className="sd-saved-log-organizer" aria-label="Organize saved logs">
-      <div className="sd-saved-log-state-filters" role="group" aria-label="Filter saved logs by state">
-        {(Object.keys(logStateFilterLabels) as LogStateFilter[]).map((filter) => <button
-          className={stateFilter === filter ? 'is-selected' : ''}
-          type="button"
-          key={filter}
-          aria-pressed={stateFilter === filter}
-          onClick={() => setStateFilter(filter)}
-        >{logStateFilterLabels[filter]} <span>{stateFilterCounts[filter]}</span></button>)}
-      </div>
-      <div className="sd-saved-log-sort-control">
-        <span className="sd-saved-log-sort-label">Sort</span>
-        <ThemedSelect value={sort} options={logSortOptions} placeholder="Newest first" label="Sort saved logs" compact onChange={(value) => setSort(value as LogSort)} />
-        {hasActiveOrganization && <button className="sd-saved-log-reset" type="button" onClick={resetOrganization}>Reset organization</button>}
-      </div>
-      <CaptureViewsControls filters={{ query, fullSearch, state: stateFilter, sort, favoritesOnly, tag: tagFilter, notebookQuery }} filtersUnavailable={organizationUnavailable || notebookUnavailable} onApply={filters => { setQuery(filters.query); setFullSearch(filters.fullSearch); setStateFilter(filters.state); setSort(filters.sort); setFavoritesOnly(filters.favoritesOnly); setTagFilter(filters.tag); setNotebookQuery(filters.notebookQuery); }}><button type="button" className="sd-secondary-button" aria-pressed={favoritesOnly} disabled={organizationUnavailable} onClick={() => setFavoritesOnly(!favoritesOnly)}>Favorites</button><label>Tag<select ref={organizationFilter} aria-label="Filter captures by tag" value={tagFilter} disabled={organizationUnavailable} onChange={event => setTagFilter(event.target.value)}><option value="">All tags</option>{tagOptions.map(tag => <option key={tag} value={tag}>{tag}</option>)}</select></label></CaptureViewsControls>
-    </section>
-    <div className="bt-library-tools"><label>Find in notebooks and tags<input type="search" value={notebookQuery} onChange={event => setNotebookQuery(event.target.value)} placeholder="Firmware, test conditions, or tag…" disabled={notebookUnavailable || organizationUnavailable} /></label><p>Filters local titles, notes, and tags. Use the capture search above for serial output.</p></div>
+      <section className="sd-saved-log-organizer" aria-label="Organize saved logs">
+        <div className="sd-saved-log-state-filters" role="group" aria-label="Filter saved logs by state">
+          {(Object.keys(logStateFilterLabels) as LogStateFilter[]).map((filter) => <button
+            className={stateFilter === filter ? 'is-selected' : ''}
+            type="button"
+            key={filter}
+            aria-pressed={stateFilter === filter}
+            onClick={() => setStateFilter(filter)}
+          >{logStateFilterLabels[filter]} <span>{stateFilterCounts[filter]}</span></button>)}
+        </div>
+        <div className="sd-saved-log-sort-control">
+          <span className="sd-saved-log-sort-label">Sort</span>
+          <ThemedSelect value={sort} options={logSortOptions} placeholder="Newest first" label="Sort saved logs" compact onChange={(value) => setSort(value as LogSort)} />
+          {hasActiveOrganization && <button className="sd-saved-log-reset" type="button" onClick={resetOrganization}>Reset organization</button>}
+        </div>
+        <CaptureViewsControls filters={{ query, fullSearch, state: stateFilter, sort, favoritesOnly, tag: tagFilter, notebookQuery }} filtersUnavailable={organizationUnavailable || notebookUnavailable} onApply={filters => { setQuery(filters.query); setFullSearch(filters.fullSearch); setStateFilter(filters.state); setSort(filters.sort); setFavoritesOnly(filters.favoritesOnly); setTagFilter(filters.tag); setNotebookQuery(filters.notebookQuery); }}><button type="button" className="sd-secondary-button" aria-pressed={favoritesOnly} disabled={organizationUnavailable} onClick={() => setFavoritesOnly(!favoritesOnly)}>Favorites</button><label>Tag<select ref={organizationFilter} aria-label="Filter captures by tag" value={tagFilter} disabled={organizationUnavailable} onChange={event => setTagFilter(event.target.value)}><option value="">All tags</option>{tagOptions.map(tag => <option key={tag} value={tag}>{tag}</option>)}</select></label></CaptureViewsControls>
+      </section>
+      <div className="bt-library-tools"><label>Find in notebooks and tags<input type="search" value={notebookQuery} onChange={event => setNotebookQuery(event.target.value)} placeholder="Firmware, test conditions, or tag…" disabled={notebookUnavailable || organizationUnavailable} /></label><p>Filters local titles, notes, and tags. Use the capture search above for serial output.</p></div>
+      <CaptureInventoryExport logs={organizedLogs} notebooks={notebooks} organization={organization} disabled={isLoading || isRefreshing || isSearching || notebookUnavailable || organizationUnavailable || !!error || !!searchError} onExport={() => setNotice('Inventory download requested.')} />
+    </>}
     {notebookError && <div className="bt-capture-organization-error" role="alert">{notebookError}<button type="button" className="sd-secondary-button" onClick={reloadNotebooks}>Retry notebooks</button></div>}
-    <CaptureInventoryExport logs={organizedLogs} notebooks={notebooks} organization={organization} disabled={isLoading || isRefreshing || isSearching || notebookUnavailable || organizationUnavailable || !!error || !!searchError} onExport={() => setNotice('Inventory download requested.')} />
     {activeSearchResponse && <p className="sd-saved-logs-search-note">{describeSearchResponse(activeSearchResponse)}</p>}
 
     {isLoading || (isSearching && !activeSearchResponse) ? <div className="sd-saved-logs-loading"><LoaderCircle className="sd-spin" size={21} /> {isLoading ? 'Loading local captures…' : fullSearch ? 'Searching and refreshing the local text index…' : 'Searching local captures…'}</div>

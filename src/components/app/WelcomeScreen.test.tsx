@@ -22,3 +22,22 @@ it('pauses decorative samples when hidden and for reduced motion, then resumes',
   await act(async () => vi.advanceTimersByTime(650));expect(path()).not.toBe(hidden);
   await act(async () => root.unmount());
 });
+
+it('freezes simulated readings and traces until the user resumes the preview', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  await act(async () => root.render(<WelcomeScreen nativeEnabled onConnect={() => {}} onExplore={() => {}} />));
+  const chart = () => host.querySelector('.bt-home-chart')!.innerHTML;
+  const readings = () => host.querySelector('.bt-home-console-footer')!.textContent;
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Pause signal preview"]')!.click());
+  const paused = [chart(), readings()];
+  await act(async () => vi.advanceTimersByTime(2000));
+  expect([chart(), readings()]).toEqual(paused);
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Resume signal preview"]')!.click());
+  await act(async () => vi.advanceTimersByTime(1000));
+  expect(chart()).not.toBe(paused[0]);
+  expect(readings()).not.toBe(paused[1]);
+  await act(async () => root.unmount());
+});

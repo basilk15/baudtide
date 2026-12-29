@@ -83,6 +83,22 @@ describe('saved log search freshness', () => {
     return [...host.querySelectorAll('[role="listitem"] .sd-saved-log-name strong')].map((name) => name.textContent);
   }
 
+  it('keeps search and saved views available when the library is empty', async () => {
+    api.list.mockResolvedValue([]);
+    await render();
+    const toggle = button('Search, filters and saved views');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(host.querySelector('[name="capture-search"]')).toBeNull();
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(host.querySelector('[name="capture-search"]')).not.toBeNull();
+    expect(button('Views')).toBeDefined();
+    api.list.mockResolvedValue([capture]);
+    await act(async () => button('Refresh').click());
+    expect(host.contains(toggle)).toBe(false);
+    expect(host.querySelector('[name="capture-search"]')).not.toBeNull();
+  });
+
   async function enterBenchQuery(fullSearch = false) {
     const input = host.querySelector<HTMLInputElement>('[name="capture-search"]')!;
     const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
