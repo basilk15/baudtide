@@ -8,9 +8,15 @@ directories:
 files:
   - dist/**/*
   - electron/**/*
+  - "!electron/**/*.test.mjs"
+  # Vite bundles renderer dependencies. Main, preload and workers use only
+  # Electron, Node built-ins and local files (including watch-runtime).
+  - "!node_modules/**/*"
   - LICENSE
   - package.json
 extraResources:
+  - from: node_modules/echarts/NOTICE
+    to: ECHARTS-NOTICE.txt
   - from: src-native/target/release/baudtide-backend
     to: bin/baudtide-backend
   - from: build/icons/icon.png

@@ -210,6 +210,7 @@ async function changeDraftBaudRate() {
   await act(async () => root.render(<App />));
   await act(async () => vi.advanceTimersByTimeAsync(140));
   await act(async () => button('Preferences').click());
+  await act(async () => vi.dynamicImportSettled());
   const chooser = host.querySelector<HTMLButtonElement>('[aria-label="Default baud rate"]')!;
   await act(async () => chooser.click());
   await act(async () => button('9,600 baud').click());

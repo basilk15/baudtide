@@ -7,6 +7,7 @@ export default defineConfig({
   base: './',
   plugins: [react()],
   build: {
+    license: { fileName: 'THIRD-PARTY-LICENSES.md' },
     rolldownOptions: {
       output: {
         codeSplitting: {

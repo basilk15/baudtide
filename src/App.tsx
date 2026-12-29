@@ -6,13 +6,22 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { AppStartupScreen } from './components/app/AppStartupScreen';
 import { CommandPalette, type CommandPaletteAction } from './components/app/CommandPalette';
 import { ConnectionDialog, type ConnectionDialogDefaults, type ConnectionRequest } from './components/connection/ConnectionDialog';
-import { HelpFeedbackPanel } from './components/app/HelpFeedbackPanel';
+import { lazyScreen } from './components/app/lazyScreen';
 import { LiveMonitor, type LiveMonitorHandle, type MonitorConnectionState } from './components/terminal/LiveMonitor';
-import { MobileShareScreen, type MobileShareSession } from './components/mobile/MobileShareScreen';
+import type { MobileShareSession } from './components/mobile/MobileShareScreen';
+// Keep deferred screen styles in their original order ahead of theme overrides.
+import './components/mobile/mobile-companion-preview.css';
+import './components/mobile/mobile-share-panel.css';
+import './components/mobile/mobile-share-screen.css';
+import './components/mobile/mobile-share-rails.css';
 import { NotificationsPanel } from './components/app/NotificationsPanel';
 import { useNotifications } from './components/app/notifications';
-import { PreferencesScreen } from './components/preferences/PreferencesScreen';
-import { SavedLogsScreen } from './components/captures/SavedLogsScreen';
+import './components/captures/saved-logs.css';
+import './components/captures/capture-bundle-review.css';
+import './components/captures/example-capture-gallery.css';
+import './components/captures/capture-views.css';
+import './components/captures/capture-organization.css';
+import './components/captures/capture-workflows.css';
 import { BenchRestoreDialog, type BenchRestoreChoice } from './components/workspaces/BenchRestoreDialog';
 import { liveTelemetryStore } from './lib/telemetry/telemetry';
 import { planBenchRestore, type BenchConnectionPreset } from './lib/workspaces/benchSetup';
@@ -49,6 +58,11 @@ import {
   type SerialDeviceIdentity,
   type SerialStatusEvent,
 } from './lib/serial/serial';
+
+const HelpFeedbackPanel = lazyScreen('Help & feedback', async () => (await import('./components/app/HelpFeedbackPanel')).HelpFeedbackPanel);
+const MobileShareScreen = lazyScreen('Mobile share', async () => (await import('./components/mobile/MobileShareScreen')).MobileShareScreen);
+const PreferencesScreen = lazyScreen('Preferences', async () => (await import('./components/preferences/PreferencesScreen')).PreferencesScreen);
+const SavedLogsScreen = lazyScreen('Saved logs', async () => (await import('./components/captures/SavedLogsScreen')).SavedLogsScreen);
 
 const pageNames: Record<SignalDeckPage, string> = {
   dashboard: 'Overview', sessions: 'Live terminal', visualize: 'Visualize', logs: 'Saved logs', mobile: 'Mobile share', preferences: 'Preferences', help: 'Help & feedback',
