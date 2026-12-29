@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import baudTideMark from '../../assets/signaldeck-mark.png';
+import baudTideMark from '../../../build/icons/icon.png';
+import largeMark from '../../assets/signaldeck-mark.png';
 import { useReducedMotion } from '../../hooks/useReducedMotion';
 import './app-startup-screen.css';
 
@@ -33,7 +34,9 @@ export function AppStartupScreen({ ready, onComplete }: AppStartupScreenProps) {
     <div className="sd-startup-content">
       <div className="sd-startup-mark-wrap">
         <span className="sd-startup-mark-glow" aria-hidden="true" />
-        <img className="sd-startup-mark" src={baudTideMark} alt="BaudTide" />
+        <img className="sd-startup-mark" src={baudTideMark} alt="BaudTide"
+          srcSet={`${baudTideMark} 512w, ${largeMark} 1254w`}
+          sizes="(max-width: 560px) min(63vw, 268px), clamp(206px, 21vw, 324px)" />
       </div>
       <div className="sd-startup-wordmark" aria-hidden="true">baud<span>tide</span></div>
       <p className="sd-startup-tagline">SERIAL MONITORING, MADE CALM</p>

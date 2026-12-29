@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { NavigationItem, SignalDeckPage } from './navigation';
-import baudTideMark from '../../assets/signaldeck-mark.png';
+import baudTideMark from '../../../build/icons/icon.png';
 import './command-controls.css';
 import './sidebar-recovery.css';
 

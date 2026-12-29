@@ -6,6 +6,12 @@ import { defaultPreferences } from './lib/preferences/preferences';
 import { saveCommandSequences } from './lib/serial/commandSequences';
 import App from './App';
 
+const loadVisualize = vi.hoisted(() => vi.fn());
+vi.mock('./components/telemetry/VisualizeScreen', () => {
+  loadVisualize();
+  return { VisualizeScreen: () => <section aria-label="Test telemetry" /> };
+});
+
 const desktop = vi.hoisted(() => ({ invoke: vi.fn(), listeners: new Map<string, Set<(event: unknown) => void>>() }));
 vi.mock('./lib/desktop', () => ({
   isDesktopRuntime: () => true,
@@ -76,6 +82,25 @@ it('opens connection setup with N after startup recovers an empty bench', async 
   await act(async () => vi.advanceTimersByTimeAsync(140));
   await act(async () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true })));
   expect(host.querySelector('.sd-connection-dialog')).not.toBeNull();
+});
+
+it('defers Visualize until requested and keeps both workspaces mounted across navigation', async () => {
+  await act(async () => root.render(<App />));
+  await act(async () => vi.advanceTimersByTimeAsync(140));
+  const terminal = host.querySelector('.sd-sessions-workspace')!;
+  expect(terminal.isConnected).toBe(true);
+  expect(loadVisualize).not.toHaveBeenCalled();
+
+  await act(async () => button('Visualize').click());
+  await act(async () => vi.dynamicImportSettled());
+  const telemetry = host.querySelector('[aria-label="Test telemetry"]')!;
+  expect(telemetry.parentElement!.hidden).toBe(false);
+  expect(terminal.parentElement!.hidden).toBe(true);
+
+  await act(async () => button('Live terminal').click());
+  expect(terminal.parentElement!.hidden).toBe(false);
+  expect(telemetry.isConnected).toBe(true);
+  expect(telemetry.parentElement!.hidden).toBe(true);
 });
 
 it('returns to the active terminal from Saved logs when finding output', async () => {

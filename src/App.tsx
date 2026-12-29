@@ -24,7 +24,8 @@ import { PortDiscoveryDashboard } from './components/connection/PortDiscoveryDas
 import { SidebarNavigation } from './components/app/SidebarNavigation';
 import { WelcomeScreen } from './components/app/WelcomeScreen';
 import { WorkspaceProfileMenu } from './components/app/WorkspaceProfileMenu';
-import { VisualizeScreen, type VisualizeSession } from './components/telemetry/VisualizeScreen';
+import { LazyVisualizeScreen } from './components/telemetry/LazyVisualizeScreen';
+import type { VisualizeSession } from './components/telemetry/VisualizeScreen';
 import type { SignalDeckPage } from './components/app/navigation';
 import { defaultPreferences, loadPreferences, savePreferences, type AppTheme, type BaudTidePreferences, type DisplayEncoding, type LineEnding } from './lib/preferences/preferences';
 import { loadAnalysisWorkspaces } from './lib/workspaces/analysisWorkspaces';
@@ -32,7 +33,7 @@ import { stableTerminalSessionIdentity, type SavedSessionWorkspace, type Termina
 import { isDesktopRuntime } from './lib/desktop';
 import { WorkspaceStart } from './components/ui/WorkspaceStart';
 import { FolderOpen, Leaf, Moon, Radio, Sun, TerminalSquare, X } from 'lucide-react';
-import baudTideMark from './assets/signaldeck-mark.png';
+import baudTideMark from '../build/icons/icon.png';
 import './styles/light-theme.css';
 import './styles/theme-toggle.css';
 import {
@@ -1013,7 +1014,7 @@ function App() {
       </header>
       <main id="workspace-content" className="signaldeck-content" tabIndex={-1}>
         <div hidden={page !== 'sessions'}><SessionsWorkspace layout={terminalLayout} onLayoutChange={setTerminalLayout} onRestoreWorkspace={setRestoreWorkspace} restoreBusy={Boolean(restoreWorkspace)} workspaceVisible={page === 'sessions'} storageLimit={preferences.storage.storageLimitBytes} logDirectory={preferences.storage.logDirectory} onStorageWarning={(title, detail) => publishNotification({ kind: 'error', title, detail })} onStorageSettings={() => navigate('preferences')} onSavedLogs={() => navigate('logs')} sessions={sessions} selectedSessionId={selectedSessionId} onSelect={setSelectedSessionId} onRequestConnection={openConnectionDialog} onDisconnect={disconnectSession} onReconnect={reconnectSession} onReconnectSetup={(sessionId) => { const session = liveSessionsRef.current[sessionId]; if (session) openReconnectSetup({ port: session.port, baudRate: session.baudRate, sessionName: session.sessionName, settings: session.settings, setupNotice: 'Check the intended device and select its current port before connecting.' }); }} onAutoReconnectChange={setSessionAutoReconnect} onLineEndingChange={setSessionLineEnding} onClose={closeSession} onConnectionStateChange={updateSessionState} onNativeSessionEnded={markNativeSessionEnded} onNativeStorageLimit={markNativeStorageLimit} onNativeSessionStartupFailure={releaseNativeSessionAfterStartupFailure} onMonitorRef={(sessionId, monitor) => { monitorRefs.current[sessionId] = monitor; }} /></div>
-        {visualizeVisited && <div hidden={page !== 'visualize'}><VisualizeScreen requestedEvent={requestedEvent} onRequestedEventHandled={() => setRequestedEvent(null)} workspaceVisible={page === 'visualize'} nativeEnabled={nativeRuntime} sessions={visualizeSessions} selectedSessionId={selectedSessionId} onSelectSession={setSelectedSessionId} onRequestConnection={openConnectionDialog} onBrowseExamples={browseCaptureExamples} onTelemetryAlert={(alert) => publishNotification({ kind: 'alert', ...alert })} requestedAnalysis={requestedAnalysis} onRequestedAnalysisRestored={() => setRequestedAnalysis(null)} requestedCapturePath={visualizeCapturePath} onRequestedCaptureOpened={() => setVisualizeCapturePath(null)} /></div>}
+        {visualizeVisited && <div hidden={page !== 'visualize'}><LazyVisualizeScreen requestedEvent={requestedEvent} onRequestedEventHandled={() => setRequestedEvent(null)} workspaceVisible={page === 'visualize'} nativeEnabled={nativeRuntime} sessions={visualizeSessions} selectedSessionId={selectedSessionId} onSelectSession={setSelectedSessionId} onRequestConnection={openConnectionDialog} onBrowseExamples={browseCaptureExamples} onTelemetryAlert={(alert) => publishNotification({ kind: 'alert', ...alert })} requestedAnalysis={requestedAnalysis} onRequestedAnalysisRestored={() => setRequestedAnalysis(null)} requestedCapturePath={visualizeCapturePath} onRequestedCaptureOpened={() => setVisualizeCapturePath(null)} /></div>}
         {page !== 'sessions' && (page === 'preferences' ? <PreferencesScreen preferences={preferences} theme={theme} nativeEnabled={nativeRuntime} onSave={saveAppPreferences} onThemePreview={previewTheme} onChooseLogDirectory={chooseLogDirectory} />
           : page === 'help' ? <HelpFeedbackPanel nativeEnabled={nativeRuntime} openSessionCount={sessions.length} activeSessionCount={sessions.filter((session) => session.native && session.connectionState === 'connected').length} />
             : page === 'logs' ? <SavedLogsScreen initiallyShowExamples={openCaptureExamples} nativeEnabled={nativeRuntime} activeLogPath={activeLogPath} onRequestConnection={openConnectionDialog} onReconnectWithSettings={openReconnectSetup} onOpenInVisualize={(log) => { setVisualizeCapturePath(log.path); navigate('visualize'); }} />
