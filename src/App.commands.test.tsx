@@ -84,6 +84,60 @@ it('opens connection setup with N after startup recovers an empty bench', async 
   expect(host.querySelector('.sd-connection-dialog')).not.toBeNull();
 });
 
+it.each([
+  ['ascii', ['A\t\\x00\\xFF', 'B']],
+  ['hex', ['41 09 00 FF ', '42 ']],
+] as const)('keeps raw byte formatting and line endings in %s mode', async (encoding, expected) => {
+  const settings = defaultPreferences();
+  settings.serial.displayEncoding = encoding;
+  const invoke = desktop.invoke.getMockImplementation()!;
+  desktop.invoke.mockImplementation((command, args) => command === 'load_preferences' ? Promise.resolve(settings) : invoke(command, args));
+  await act(async () => root.render(<App />));
+  await act(async () => vi.advanceTimersByTimeAsync(140));
+  await act(async () => {
+    desktop.listeners.get('serial-data')!.forEach((callback) => callback({
+      sessionId: 'native-1', sequence: 1, timestamp: '2026-08-10T10:00:00.000Z',
+      bytes: [65, 9, 0, 255, 13, 10, 66], text: '', port: '/dev/ttyUSB0',
+    }));
+    await vi.advanceTimersByTimeAsync(32);
+  });
+  expect([...host.querySelectorAll('.sd-terminal-line.data code')].map((row) => row.textContent)).toEqual(expected);
+});
+
+it('merges split UTF-8, partial rows and CRLF across paints and hidden terminal replay', async () => {
+  await act(async () => root.render(<App />));
+  await act(async () => vi.advanceTimersByTimeAsync(140));
+  let sequence = 0;
+  const emit = (bytes: number[]) => {
+    const event = { sessionId: 'native-1', port: '/dev/ttyUSB0', sequence: ++sequence,
+      timestamp: '2026-08-10T10:00:00.000Z', text: '', bytes };
+    desktop.listeners.get('serial-data')!.forEach((callback) => callback(event));
+  };
+  const send = (text: string) => emit([...new TextEncoder().encode(text)]);
+  const rows = () => [...host.querySelectorAll('.sd-terminal-line.data code')].map((row) => row.textContent);
+  await act(async () => { send('temp='); send('21'); emit([0xc2]); await vi.advanceTimersByTimeAsync(32); });
+  expect(rows()).toEqual(['temp=21']);
+  await act(async () => button('Saved logs').click());
+  await act(async () => { emit([0xb0]); send('C\r'); send('\n\nsecond'); send(' row'); });
+  expect(rows()).toEqual(['temp=21']);
+  await act(async () => button('Live terminal').click());
+  await act(async () => vi.advanceTimersByTimeAsync(32));
+  expect(rows()).toEqual(['temp=21°C', '', 'second row']);
+
+  await act(async () => button('Pause display').click());
+  await act(async () => {
+    send('\n' + Array.from({ length: 1200 }, (_, i) => `line ${i}\n`).join(''));
+    await vi.advanceTimersByTimeAsync(32);
+  });
+  expect(rows()).toEqual(['temp=21°C', '', 'second row']);
+  await act(async () => button('Resume display').click());
+  expect(rows()).toEqual(Array.from({ length: 500 }, (_, i) => `line ${i + 700}`));
+
+  const prefix = 'x'.repeat(4096 - ' ↪ continued'.length - 1);
+  await act(async () => { send(prefix); send('🚀end\n'); await vi.advanceTimersByTimeAsync(32); });
+  expect(rows().slice(-2)).toEqual([prefix + ' ↪ continued', '↪ 🚀end']);
+});
+
 it('defers Visualize until requested and keeps both workspaces mounted across navigation', async () => {
   await act(async () => root.render(<App />));
   await act(async () => vi.advanceTimersByTimeAsync(140));

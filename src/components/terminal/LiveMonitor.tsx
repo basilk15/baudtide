@@ -23,10 +23,8 @@ export type MonitorLine = {
   kind?: 'data' | 'system' | 'error';
 };
 
-type DisplayChange = {
-  line: MonitorLine;
-  type: 'append' | 'replace';
-};
+type DisplayChunk = Pick<SerialDataEvent, 'sessionId' | 'timestamp'> & { bytes: Uint8Array };
+type DisplayBatch = { appended: MonitorLine[]; replacement?: MonitorLine };
 
 type OutputFilterPreset = 'all' | 'errors' | 'wifi' | 'custom';
 type SendMode = 'text' | 'hex';
@@ -41,10 +39,11 @@ type PersistedComposerState = {
 // The terminal keeps at most 500 rendered rows. Bound an unfinished logical
 // line as well: serial devices are free to send a continuous stream without a
 // CR or LF, and hexadecimal rendering expands every byte into three characters.
+const MAX_DISPLAY_ROWS = 500;
 const MAX_VISIBLE_DATA_LINE_CHARACTERS = 4096;
 const CONTINUATION_PREFIX = '↪ ';
 const CONTINUATION_SUFFIX = ' ↪ continued';
-const MAX_QUEUED_DISPLAY_CHANGES = 2_048;
+const MAX_QUEUED_DISPLAY_ROWS = 2_048;
 const MAX_PENDING_DISPLAY_EVENTS = 512;
 const MAX_PENDING_DISPLAY_BYTES = 2 * 1024 * 1024;
 const MAX_PENDING_SERIAL_EVENTS = 256;
@@ -131,10 +130,9 @@ function outputMatchPattern(preset: OutputFilterPreset, customFilter: string) {
   return null;
 }
 
-function lineMatchesOutputFilter(line: MonitorLine, preset: OutputFilterPreset, pattern: RegExp | null) {
-  if (preset === 'all') return true;
+function lineMatchesOutputFilter(line: MonitorLine, preset: OutputFilterPreset, pattern: RegExp) {
   if (preset === 'errors' && line.kind === 'error') return true;
-  return !pattern || pattern.test(line.text);
+  return pattern.test(line.text);
 }
 
 function outputHighlightPattern(preset: OutputFilterPreset, customFilter: string) {
@@ -144,8 +142,7 @@ function outputHighlightPattern(preset: OutputFilterPreset, customFilter: string
   return literalPattern(customFilter, true);
 }
 
-function HighlightedOutput({ text, pattern }: { text: string; pattern: RegExp | null }) {
-  if (!pattern) return text;
+function HighlightedOutput({ text, pattern }: { text: string; pattern: RegExp }) {
   const matches = [...text.matchAll(pattern)];
   if (!matches.length) return text;
   const output: ReactNode[] = [];
@@ -170,7 +167,7 @@ const TerminalLine = memo(function TerminalLine({ line, showTimestamps, filtered
 }) {
   return <div className={`sd-terminal-line ${line.kind ?? 'data'} ${filtered ? 'is-filtered' : ''}`}>
     {showTimestamps && <time>{line.timestamp}</time>}
-    <code><HighlightedOutput text={line.text} pattern={pattern} /></code>
+    <code>{pattern ? <HighlightedOutput text={line.text} pattern={pattern} /> : line.text}</code>
   </div>;
 });
 
@@ -180,7 +177,9 @@ const TerminalRowGroup = memo(function TerminalRowGroup({ rows, showTimestamps, 
   filtered: boolean;
   pattern: RegExp | null;
 }) {
-  return <>{rows.map((line) => <TerminalLine key={line.id} line={line} showTimestamps={showTimestamps} filtered={filtered} pattern={pattern} />)}</>;
+  return <div className="sd-terminal-group" style={{ containIntrinsicBlockSize: `auto ${rows.length}lh` }}>
+    {rows.map((line) => <TerminalLine key={line.id} line={line} showTimestamps={showTimestamps} filtered={filtered} pattern={pattern} />)}
+  </div>;
 });
 
 function sliceWithoutSplittingSurrogatePair(text: string, maxLength: number) {
@@ -249,25 +248,23 @@ function currentTimestamp() {
   return `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}.${pad(now.getMilliseconds(), 3)}`;
 }
 
-function timestampForEvent(event: SerialDataEvent) {
+function timestampForEvent(event: DisplayChunk) {
   const date = new Date(event.timestamp);
   return Number.isNaN(date.getTime()) ? currentTimestamp() : `${date.toTimeString().slice(0, 8)}.${String(date.getMilliseconds()).padStart(3, '0')}`;
 }
 
-function displayTextForEvent(event: SerialDataEvent, encoding: DisplayEncoding, decoder: TextDecoder) {
-  if (encoding === 'utf8') return decoder.decode(Uint8Array.from(event.bytes), { stream: true });
-  if (encoding === 'ascii') {
-    return event.bytes.map((byte) => {
-      if (byte === 13) return '\r';
-      if (byte === 10) return '\n';
-      if (byte === 9) return '\t';
-      return byte >= 32 && byte <= 126 ? String.fromCharCode(byte) : `\\x${byte.toString(16).padStart(2, '0').toUpperCase()}`;
-    }).join('');
-  }
-  // Keep raw CR/LF delimiters so the terminal's streaming line parser works the
-  // same in hexadecimal mode. All other bytes are represented without changing
-  // the raw capture written by the backend.
-  return event.bytes.map((byte) => byte === 13 ? '\r' : byte === 10 ? '\n' : `${byte.toString(16).padStart(2, '0').toUpperCase()} `).join('');
+// Keep CR/LF intact for the streaming delimiter parser in every display mode.
+const hexBytes = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, '0').toUpperCase());
+const hexDisplay = hexBytes.map((hex, byte) => byte === 13 ? '\r' : byte === 10 ? '\n' : `${hex} `);
+const asciiDisplay = hexBytes.map((hex, byte) => byte === 13 || byte === 10 || byte === 9 || (byte >= 32 && byte <= 126)
+  ? String.fromCharCode(byte) : `\\x${hex}`);
+
+function displayTextForEvent(event: DisplayChunk, encoding: DisplayEncoding, decoder: TextDecoder) {
+  if (encoding === 'utf8') return decoder.decode(event.bytes, { stream: true });
+  const table = encoding === 'ascii' ? asciiDisplay : hexDisplay;
+  let text = '';
+  for (const byte of event.bytes) text += table[byte];
+  return text;
 }
 
 export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(function LiveMonitor({
@@ -307,7 +304,7 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
   const renderActive = displayActive && documentVisible;
   const [initialComposerState] = useState(() => loadComposerState(sessionId, lineEnding));
   const [connectionState, setConnectionState] = useState<MonitorConnectionState>(nativeSession ? initialConnectionState : 'disconnected');
-  const [lines, setLines] = useState<MonitorLine[]>(() => (initialLines ?? []).slice(-500));
+  const [lines, setLines] = useState<MonitorLine[]>(() => (initialLines ?? []).slice(-MAX_DISPLAY_ROWS));
   const [isPaused, setPaused] = useState(false);
   const [pausedLines, setPausedLines] = useState<MonitorLine[]>([]);
   const [waitingLines, setWaitingLines] = useState(0);
@@ -356,6 +353,7 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
   const sendHintId = useId();
   const sendErrorId = useId();
   const outputRef = useRef<HTMLDivElement>(null);
+  const rowsRef = useRef<HTMLDivElement>(null);
   const filterButtonRef = useRef<HTMLButtonElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   // A serial read is an arbitrary byte chunk, so a terminal line can span many
@@ -363,12 +361,12 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
   const currentDataLineRef = useRef<MonitorLine | null>(null);
   const skipNextLineFeedRef = useRef(false);
   const displayActiveRef = useRef(renderActive);
-  const pendingDisplayEventsRef = useRef<SerialDataEvent[]>([]);
+  const pendingDisplayEventsRef = useRef<DisplayChunk[]>([]);
   const pendingDisplayBytesRef = useRef(0);
   const displayBacklogDroppedRef = useRef(false);
   const lineIdRef = useRef(0);
   const pausedRef = useRef(false);
-  const queuedChangesRef = useRef<DisplayChange[]>([]);
+  const displayBatchRef = useRef<DisplayBatch>({ appended: [] });
   const renderFrameRef = useRef<number | null>(null);
   const autoScrollRef = useRef(true);
   const autoScrollFrameRef = useRef<number | null>(null);
@@ -405,13 +403,21 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
     userScrollIntentRef.current = false;
   };
 
-  const noteUserScrollIntent = () => {
+  const noteUserScrollIntent = (scrollingUp = false) => {
+    // Stop following before an animated Home/PageUp or wheel gesture can
+    // race a new batch of rows or a deferred block measurement.
+    if (scrollingUp && (outputRef.current?.scrollTop ?? 0) > 0) {
+      clearUserScrollIntent();
+      cancelScheduledAutoScroll();
+      setAutoScrollState(false);
+      return;
+    }
     userScrollIntentRef.current = true;
     if (pointerScrollRef.current) return;
     if (userScrollIntentFrameRef.current !== null) window.cancelAnimationFrame(userScrollIntentFrameRef.current);
+    // Wheel and keyboard scrolling can reach the compositor after this frame.
     userScrollIntentFrameRef.current = window.requestAnimationFrame(() => {
-      userScrollIntentFrameRef.current = null;
-      userScrollIntentRef.current = false;
+      userScrollIntentFrameRef.current = window.requestAnimationFrame(clearUserScrollIntent);
     });
   };
 
@@ -516,7 +522,7 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
   const normalizedOutputFilter = outputFilter.trim();
   const matchPattern = useMemo(() => outputMatchPattern(filterPreset, normalizedOutputFilter), [filterPreset, normalizedOutputFilter]);
   const filteredLines = useMemo(() => {
-    return visibleLines.filter((line) => lineMatchesOutputFilter(line, filterPreset, matchPattern));
+    return matchPattern ? visibleLines.filter((line) => lineMatchesOutputFilter(line, filterPreset, matchPattern)) : visibleLines;
   }, [filterPreset, matchPattern, visibleLines]);
   const highlightPattern = useMemo(() => outputHighlightPattern(filterPreset, normalizedOutputFilter), [filterPreset, normalizedOutputFilter]);
   const filterIsActive = filterPreset !== 'all' && (filterPreset !== 'custom' || Boolean(normalizedOutputFilter));
@@ -524,43 +530,46 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
   const groupedLines = useMemo(() => rowGroups.group(filteredLines), [filteredLines, rowGroups]);
 
   const applyQueuedDisplayChanges = () => {
-    const batch = queuedChangesRef.current.splice(0);
-    if (!batch.length) return;
-    const appendedLines = batch.filter((change) => change.type === 'append').length;
-    if (pausedRef.current && appendedLines) setWaitingLines((count) => Math.min(500, count + appendedLines));
+    const { appended, replacement } = displayBatchRef.current;
+    if (!appended.length && !replacement) return;
+    displayBatchRef.current = { appended: [] };
+    if (pausedRef.current && appended.length) setWaitingLines((count) => Math.min(MAX_DISPLAY_ROWS, count + appended.length));
     setLines((current) => {
-      const next = [...current];
-      const lineIndexes = new Map(next.map((line, index) => [line.id, index]));
-      for (const change of batch) {
-        if (change.type === 'append') {
-          lineIndexes.set(change.line.id, next.length);
-          next.push(change.line);
-          continue;
-        }
-        const index = lineIndexes.get(change.line.id);
-        if (index !== undefined) next[index] = change.line;
+      if (appended.length >= MAX_DISPLAY_ROWS) return appended.slice(-MAX_DISPLAY_ROWS);
+      const next = current.slice(appended.length - MAX_DISPLAY_ROWS);
+      if (replacement) {
+        // The partial row can precede a system message or have aged out.
+        const index = next.findIndex((row) => row.id === replacement.id);
+        if (index >= 0) next[index] = replacement;
       }
-      return next.slice(-500);
+      next.push(...appended);
+      return next;
     });
   };
 
-  const queueDisplayChanges = (changes: DisplayChange[]) => {
-    if (!changes.length) return;
-    if (queuedChangesRef.current.length + changes.length > MAX_QUEUED_DISPLAY_CHANGES) {
+  const queueDisplayLine = (line: MonitorLine, append: boolean) => {
+    const batch = displayBatchRef.current;
+    if (!append) {
+      // Only the open row can change. Coalesce fragments until the next paint.
+      const last = batch.appended.length - 1;
+      if (last < 0) batch.replacement = line;
+      else if (batch.appended[last].id === line.id) batch.appended[last] = line;
+    } else if (batch.appended.length >= MAX_QUEUED_DISPLAY_ROWS) {
       if (!displayOverloadReportedRef.current) {
         displayOverloadReportedRef.current = true;
         currentDataLineRef.current = null;
         skipNextLineFeedRef.current = false;
-        queuedChangesRef.current = [{ type: 'append', line: {
+        displayBatchRef.current = { appended: [{
           id: `display-overload-${Date.now()}`,
           timestamp: currentTimestamp(),
           text: 'Live display fell behind and skipped output. The raw capture contains all persisted bytes.',
           kind: 'error',
-        } }];
+        }] };
       }
       return;
+    } else {
+      batch.appended.push(line);
     }
-    queuedChangesRef.current.push(...changes);
     if (renderFrameRef.current !== null) return;
     renderFrameRef.current = window.requestAnimationFrame(() => {
       renderFrameRef.current = null;
@@ -581,44 +590,22 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
     let startsContinuation = false;
 
     do {
-      let current = currentDataLineRef.current;
-      if (!current) {
-        current = {
-          id: `${session}-${++lineIdRef.current}`,
-          timestamp,
-          text: startsContinuation ? CONTINUATION_PREFIX : '',
-          kind: 'data' as const,
-        };
-        currentDataLineRef.current = current;
-        queueDisplayChanges([{ type: 'append', line: current }]);
-      }
-
-      // Reserve room for the marker until the logical line is actually
-      // terminated. That lets a later read turn this row into a clear visual
-      // continuation without ever exceeding the per-row display bound.
-      const availableCharacters = MAX_VISIBLE_DATA_LINE_CHARACTERS
-        - CONTINUATION_SUFFIX.length
-        - current.text.length;
-      if (remainingText.length <= availableCharacters) {
-        if (remainingText) {
-          const line = { ...current, text: `${current.text}${remainingText}` };
-          currentDataLineRef.current = line;
-          queueDisplayChanges([{ type: 'replace', line }]);
-        }
-        return;
-      }
-
-      const visibleText = sliceWithoutSplittingSurrogatePair(remainingText, availableCharacters);
-      if (visibleText) {
-        current = { ...current, text: `${current.text}${visibleText}` };
-        currentDataLineRef.current = current;
-        queueDisplayChanges([{ type: 'replace', line: current }]);
-      }
-      const continuedLine = { ...current, text: `${current.text}${CONTINUATION_SUFFIX}` };
-      currentDataLineRef.current = continuedLine;
-      queueDisplayChanges([{ type: 'replace', line: continuedLine }]);
-      remainingText = remainingText.slice(visibleText.length);
-      currentDataLineRef.current = null;
+      const current = currentDataLineRef.current;
+      const prefix = current?.text ?? (startsContinuation ? CONTINUATION_PREFIX : '');
+      // Reserve marker space even when a later read continues this row.
+      const available = MAX_VISIBLE_DATA_LINE_CHARACTERS - CONTINUATION_SUFFIX.length - prefix.length;
+      const continues = remainingText.length > available;
+      const segment = continues ? sliceWithoutSplittingSurrogatePair(remainingText, available) : remainingText;
+      const line: MonitorLine = {
+        id: current?.id ?? `${session}-${++lineIdRef.current}`,
+        timestamp: current?.timestamp ?? timestamp,
+        text: prefix + segment + (continues ? CONTINUATION_SUFFIX : ''),
+        kind: 'data',
+      };
+      currentDataLineRef.current = continues ? null : line;
+      queueDisplayLine(line, !current);
+      if (!continues) return;
+      remainingText = remainingText.slice(segment.length);
       startsContinuation = true;
     } while (remainingText.length);
   };
@@ -629,7 +616,7 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
     currentDataLineRef.current = null;
   };
 
-  const renderSerialChunk = (event: SerialDataEvent) => {
+  const renderSerialChunk = (event: DisplayChunk) => {
     const timestamp = timestampForEvent(event);
     const displayText = displayTextForEvent(event, displayEncoding, utf8DecoderRef.current ?? new TextDecoder());
     let textStart = 0;
@@ -677,10 +664,10 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
   };
 
   const appendDisplayLine = (line: MonitorLine) => {
-    setLines((current) => [...current, line].slice(-500));
+    setLines((current) => [...current, line].slice(-MAX_DISPLAY_ROWS));
   };
 
-  const queueInactiveDisplayEvent = (event: SerialDataEvent) => {
+  const queueInactiveDisplayEvent = (event: DisplayChunk) => {
     const pending = pendingDisplayEventsRef.current;
     pending.push(event);
     pendingDisplayBytesRef.current += event.bytes.length;
@@ -750,10 +737,13 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
         // after startup replay and live delivery have been merged by native
         // sequence number, so telemetry cannot create another listener or
         // observe a different ordering than the terminal.
-        if (displayActiveRef.current) renderSerialChunk(event);
-        else queueInactiveDisplayEvent(event);
+        // Share a compact byte buffer with telemetry. Hidden terminals retain
+        // neither the IPC number array nor the duplicate decoded event text.
+        const chunk = { sessionId: event.sessionId, timestamp: event.timestamp, bytes: new Uint8Array(event.bytes) };
+        if (displayActiveRef.current) renderSerialChunk(chunk);
+        else queueInactiveDisplayEvent(chunk);
         try {
-          if (telemetrySessionKey) liveTelemetryStore.ingestOrderedSerialEvent(telemetrySessionKey, event);
+          if (telemetrySessionKey) liveTelemetryStore.ingestOrderedSerialEvent(telemetrySessionKey, { ...event, bytes: chunk.bytes });
         } catch {
           // Telemetry is best-effort. A parser or subscriber failure must
           // never interrupt the ordered terminal stream or raw capture.
@@ -903,8 +893,20 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
   }, [initialConnectionState, nativeSession]);
 
   useLayoutEffect(() => {
-    if (!isPaused && autoScroll) scrollOutputToEnd();
-  }, [filteredLines, isPaused, autoScroll]);
+    if (renderActive && !isPaused && autoScroll && !userScrollIntentRef.current) scrollOutputToEnd();
+  }, [filteredLines, isPaused, autoScroll, renderActive]);
+
+  useLayoutEffect(() => {
+    // Wrapped blocks can grow after Chromium replaces their off-screen height
+    // estimate. Follow the final layout only while the user is following live.
+    const rows = rowsRef.current;
+    if (!rows || !renderActive || !autoScroll || isPaused || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (autoScrollRef.current && !pausedRef.current && !userScrollIntentRef.current) scrollOutputToEnd();
+    });
+    observer.observe(rows);
+    return () => observer.disconnect();
+  }, [renderActive, autoScroll, isPaused]);
 
   const toggleDisplayPause = () => {
     if (isPaused) {
@@ -1065,7 +1067,7 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
       window.cancelAnimationFrame(renderFrameRef.current);
       renderFrameRef.current = null;
     }
-    queuedChangesRef.current = [];
+    displayBatchRef.current = { appended: [] };
     setLines([]);
     if (isPaused) setPausedLines([]);
     setWaitingLines(0);
@@ -1323,8 +1325,10 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
             </div>
           </section>
         )}
-        <div className={`sd-terminal-output ${showTimestamps ? '' : 'no-timestamps'}`} ref={outputRef} tabIndex={0} onWheel={noteUserScrollIntent} onTouchMove={noteUserScrollIntent} onPointerDown={beginPointerScroll} onPointerUp={endPointerScroll} onPointerCancel={endPointerScroll} onKeyDown={(event) => {
-          if (['ArrowDown', 'ArrowUp', 'End', 'Home', 'PageDown', 'PageUp', ' ', 'Spacebar'].includes(event.key)) noteUserScrollIntent();
+        <div className={`sd-terminal-output ${showTimestamps ? '' : 'no-timestamps'}`} ref={outputRef} tabIndex={0} onWheel={(event) => { if (!event.ctrlKey && !event.metaKey) noteUserScrollIntent(event.deltaY < 0); }}
+          onTouchMove={() => noteUserScrollIntent()} onPointerDown={beginPointerScroll} onPointerUp={endPointerScroll} onPointerCancel={endPointerScroll} onKeyDown={(event) => {
+          if (['ArrowUp', 'Home', 'PageUp'].includes(event.key)) noteUserScrollIntent(true);
+          else if (['ArrowDown', 'End', 'PageDown', ' ', 'Spacebar'].includes(event.key)) noteUserScrollIntent();
         }} onScroll={(event) => {
           const target = event.currentTarget;
           const isAtEnd = target.scrollHeight - target.scrollTop - target.clientHeight < 32;
@@ -1335,7 +1339,9 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
         }} role="log" aria-live={isPaused ? 'off' : 'polite'} aria-relevant="additions text" aria-label={showTimestamps ? 'Timestamped serial output' : 'Serial output'}>
           {!visibleLines.length && <div className="sd-terminal-empty"><TerminalSquare size={23} /><strong>Display cleared</strong><span>New incoming bytes will appear here. The active log is still recording.</span></div>}
           {visibleLines.length > 0 && !filteredLines.length && <div className="sd-terminal-empty"><Search size={23} /><strong>No matching output</strong><span>Try a different filter or clear the search.</span></div>}
-          {groupedLines.map((rows, index) => <TerminalRowGroup key={index === 0 ? 'head' : rows[0].id} rows={rows} showTimestamps={showTimestamps} filtered={filterIsActive} pattern={highlightPattern} />)}
+          <div ref={rowsRef}>
+            {groupedLines.map((rows, index) => <TerminalRowGroup key={index === 0 ? 'head' : rows[0].id} rows={rows} showTimestamps={showTimestamps} filtered={filterIsActive} pattern={highlightPattern} />)}
+          </div>
           {isPaused && <div className="sd-paused-note"><CirclePause size={15} /> Display paused. {waitingLines} {waitingLines === 1 ? 'new line is' : 'new lines are'} waiting.</div>}
         </div>
         <form className="sd-send-form" onSubmit={send}>

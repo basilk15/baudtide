@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { prepareTelemetryCharts } from './telemetryChart';
 import { TelemetryProjectionCache } from './telemetryProjection';
 import { TelemetrySessionStore, type TelemetrySample } from './telemetry';
 
@@ -55,6 +56,22 @@ describe('cached full-fidelity plot projection', () => {
     expect(cache.project(samples, settings)).toHaveLength(4);
     expect(cache.project(samples, { ...settings, endMs: 999 })).toEqual([]);
     expect(samples[0].values.temperature.value).toBe(20);
+  });
+
+  it('sorts clock corrections stably and updates chart time when the live ring advances', () => {
+    const cache = new TelemetryProjectionCache();
+    const field = 'Device · temperature';
+    const rows = [reading('late', 1500, 10), reading('a', 1300, 15), reading('b', 1300, 30)];
+    const plot = (startMs: number) => prepareTelemetryCharts({
+      samples: cache.project(rows, { ...settings, startMs }), fields: [{ key: field, formats: ['json'] }],
+      gaps: [], selectedFieldKeys: [field], windowMs: 0,
+    }).groups[0].series[0];
+    const first = plot(1000);
+    const shifted = plot(1200);
+    expect(first.points.map((point) => point.timestampMs)).toEqual([epochMs + 300, epochMs + 300, epochMs + 500]);
+    expect(shifted.points.map((point) => point.timestampMs)).toEqual([epochMs + 100, epochMs + 100, epochMs + 300]);
+    expect(shifted.points.map((point) => point.value)).toEqual([15, 30, 10]);
+    expect(shifted.latest?.sampleId).toBe('source:late');
   });
 
   it('retains readings before an elapsed origin at zero without changing their clock time', () => {

@@ -16,6 +16,23 @@ function event(sessionId: string, sequence: number, text: string): SerialDataEve
 }
 
 describe('immutable telemetry snapshot reuse', () => {
+  it('delivers every reading across many ring wraps while keeping the latest samples in order', () => {
+    const store = new TelemetrySessionStore({ maxSamplesPerSession: 128 });
+    const observed: number[] = [];
+    store.subscribeRecords('fast', (record) => {
+      if (record.type === 'sample') observed.push(record.sample.values.tick.value);
+    });
+    for (let batch = 0; batch < 40; batch++) {
+      const text = Array.from({ length: 97 }, (_, i) => `{"tick":${batch * 97 + i}}\n`).join('');
+      store.ingestOrderedSerialEvent('fast', { ...event('device', batch, text), bytes: encoder.encode(text) });
+      const { samples, acceptedSampleCount } = store.getSnapshot('fast');
+      expect(acceptedSampleCount).toBe((batch + 1) * 97);
+      expect(samples.map((reading) => reading.values.tick.value)).toEqual(observed.slice(-128));
+      expect(Object.isFrozen(samples[0].values.tick)).toBe(true);
+    }
+    expect(observed).toEqual(Array.from({ length: 3880 }, (_, i) => i));
+  });
+
   it('reuses unchanged readings without changing prior snapshots as the ring advances', () => {
     const store = new TelemetrySessionStore({ maxSamplesPerSession: 2 });
     store.ingestOrderedSerialEvent('display', event('native', 1, 'temperature=19\ntemperature=20\n'));

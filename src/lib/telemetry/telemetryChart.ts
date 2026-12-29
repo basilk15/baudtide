@@ -58,7 +58,7 @@ export type PreparedTelemetryCharts = Readonly<{
 }>;
 
 export type PrepareTelemetryChartsOptions = Readonly<{
-  samples: readonly TelemetrySample[];
+  samples: readonly ChartSample[];
   fields: readonly TelemetryField[];
   gaps: readonly TelemetryGap[];
   selectedFieldKeys: readonly string[];
@@ -74,6 +74,9 @@ const DEFAULT_MAX_POINTS_PER_SERIES = 1_200;
 const MIN_DECIMATION_POINTS = 4;
 const DUPLICATE_TIMESTAMP_STEP_MS = 0.001;
 
+// Projected samples already carry the aligned numeric time. Direct capture
+// comparisons can still supply ordinary ISO-timestamped telemetry samples.
+type ChartSample = TelemetrySample & { readonly timestampMs?: number };
 type TimestampedSample = Readonly<{ sample: TelemetrySample; timestampMs: number; sourceIndex: number }>;
 
 function finiteTimestamp(value: string): number | undefined {
@@ -94,7 +97,7 @@ function clampPositiveInteger(value: number | undefined, fallback: number) {
 
 /** Returns only samples with parseable timestamps and the time range used for a chart. */
 export function filterTelemetryWindow(
-  samples: readonly TelemetrySample[],
+  samples: readonly ChartSample[],
   windowMs: number,
   endMs?: number,
 ): Readonly<{ samples: readonly TimestampedSample[]; startMs?: number; endMs?: number }> {
@@ -102,8 +105,8 @@ export function filterTelemetryWindow(
   let latestTimestamp: number | undefined;
 
   samples.forEach((sample, sourceIndex) => {
-    const timestampMs = finiteTimestamp(sample.timestamp);
-    if (timestampMs === undefined) return;
+    const timestampMs = sample.timestampMs ?? finiteTimestamp(sample.timestamp);
+    if (timestampMs === undefined || !Number.isFinite(timestampMs)) return;
     validSamples.push({ sample, timestampMs, sourceIndex });
     if (latestTimestamp === undefined || timestampMs > latestTimestamp) latestTimestamp = timestampMs;
   });
@@ -113,7 +116,7 @@ export function filterTelemetryWindow(
 
   const startMs = Number.isFinite(windowMs) && windowMs > 0 ? resolvedEndMs - windowMs : undefined;
   return {
-    samples: validSamples.filter(({ timestampMs }) => timestampMs <= resolvedEndMs && (startMs === undefined || timestampMs >= startMs)),
+    samples: startMs === undefined && resolvedEndMs === latestTimestamp ? validSamples : validSamples.filter(({ timestampMs }) => timestampMs <= resolvedEndMs && (startMs === undefined || timestampMs >= startMs)),
     startMs,
     endMs: resolvedEndMs,
   };
@@ -157,16 +160,26 @@ export function decimateTelemetryPoints(
   points: readonly TelemetryChartPoint[],
   maxPoints = DEFAULT_MAX_POINTS_PER_SERIES,
 ): readonly TelemetryChartPoint[] {
+  return decimate(points, maxPoints, (point) => point.value);
+}
+
+function decimate<T>(points: readonly T[], maxPoints: number, value: (point: T) => number): T[] {
   const limit = clampPositiveInteger(maxPoints, DEFAULT_MAX_POINTS_PER_SERIES);
   if (points.length <= limit) return [...points];
 
-  let minimumIndex = 0;
-  let maximumIndex = 0;
-  for (let index = 1; index < points.length; index += 1) {
-    if (points[index].value < points[minimumIndex].value) minimumIndex = index;
-    if (points[index].value > points[maximumIndex].value) maximumIndex = index;
+  function extrema(start: number, end: number) {
+    let minIndex = start;
+    let maxIndex = start;
+    let min = value(points[start]);
+    let max = min;
+    for (let index = start + 1; index < end; index++) {
+      const current = value(points[index]);
+      if (current < min) { minIndex = index; min = current; }
+      if (current > max) { maxIndex = index; max = current; }
+    }
+    return [minIndex, maxIndex];
   }
-
+  const [minimumIndex, maximumIndex] = extrema(0, points.length);
   const selected = new Set<number>([0, points.length - 1, minimumIndex, maximumIndex]);
   const remainingSlots = Math.max(0, limit - selected.size);
   const interiorLength = Math.max(0, points.length - 2);
@@ -175,12 +188,7 @@ export function decimateTelemetryPoints(
   for (let bucket = 0; bucket < bucketCount; bucket += 1) {
     const start = 1 + Math.floor((bucket * interiorLength) / bucketCount);
     const end = 1 + Math.floor(((bucket + 1) * interiorLength) / bucketCount);
-    let minIndex = start;
-    let maxIndex = start;
-    for (let index = start + 1; index < end; index += 1) {
-      if (points[index].value < points[minIndex].value) minIndex = index;
-      if (points[index].value > points[maxIndex].value) maxIndex = index;
-    }
+    const [minIndex, maxIndex] = extrema(start, end);
     selected.add(minIndex);
     selected.add(maxIndex);
   }
@@ -237,15 +245,23 @@ export function telemetryAxisDomain(points: readonly TelemetryChartPoint[]) {
   };
 }
 
-function pointsForField(field: TelemetryField, samples: readonly TimestampedSample[]) {
-  const points: Array<TelemetryChartPoint & { sourceIndex: number }> = [];
-  for (const { sample, timestampMs, sourceIndex } of samples) {
-    const value = sample.values[field.key]?.value;
-    if (typeof value !== 'number' || !Number.isFinite(value)) continue;
-    points.push({ sampleId: sample.id, timestampMs, value, sourceIndex });
+function pointsForField(field: TelemetryField, samples: readonly TimestampedSample[], limit: number) {
+  const readings: TimestampedSample[] = [];
+  let ordered = true;
+  let lastTime = -Infinity;
+  const value = (reading: TimestampedSample) => reading.sample.values[field.key]?.value;
+  for (const reading of samples) {
+    if (!Number.isFinite(value(reading))) continue;
+    if (reading.timestampMs < lastTime) ordered = false;
+    lastTime = reading.timestampMs;
+    readings.push(reading);
   }
-  points.sort((left, right) => left.timestampMs - right.timestampMs || left.sourceIndex - right.sourceIndex);
-  return points.map(({ sourceIndex: _sourceIndex, ...point }) => point);
+  if (!ordered) readings.sort((a, b) => a.timestampMs - b.timestampMs);
+  // Select extrema on references first. Only allocate the displayed points.
+  const selected = readings.length > limit ? decimate(readings, limit, value) : readings;
+  return selected.map((reading) => ({
+    sampleId: reading.sample.id, timestampMs: reading.timestampMs, value: value(reading),
+  }));
 }
 
 /**
@@ -257,33 +273,34 @@ function pointsForField(field: TelemetryField, samples: readonly TimestampedSamp
  * displayed labels.
  */
 export function alignTelemetryChartData(series: readonly TelemetryChartSeries[]): AlignedTelemetryChartData {
-  type Row = {
-    sampleId: string;
-    timestampMs: number;
-    order: number;
-    values: Map<string, number>;
-  };
-
+  // Use one column index per series instead of a Map for every timestamp.
+  const columns = new Map(series.map(({ key }, index) => [key, index]));
+  type Row = { timestampMs: number; values: (number | null)[] };
   const rowsBySampleId = new Map<string, Row>();
-  let nextOrder = 0;
+  let ordered = true;
+  let latest = -Infinity;
   for (const currentSeries of series) {
+    const column = columns.get(currentSeries.key)!;
     for (const point of currentSeries.points) {
       let row = rowsBySampleId.get(point.sampleId);
       if (!row) {
-        row = { sampleId: point.sampleId, timestampMs: point.timestampMs, order: nextOrder, values: new Map() };
-        nextOrder += 1;
+        if (point.timestampMs < latest) ordered = false;
+        latest = point.timestampMs;
+        row = { timestampMs: latest, values: new Array<number | null>(series.length).fill(null) };
         rowsBySampleId.set(point.sampleId, row);
       }
-      row.values.set(currentSeries.key, point.value);
+      row.values[column] = point.value;
     }
   }
 
-  const rows = [...rowsBySampleId.values()].sort((left, right) => left.timestampMs - right.timestampMs || left.order - right.order);
-  const occurrencesByTimestamp = new Map<number, number>();
+  const rows = [...rowsBySampleId.values()];
+  if (!ordered) rows.sort((a, b) => a.timestampMs - b.timestampMs);
+  let lastTime = -Infinity;
+  let occurrence = 0;
   let previousTimestampMs = Number.NEGATIVE_INFINITY;
   const timestamps = rows.map((row) => {
-    const occurrence = occurrencesByTimestamp.get(row.timestampMs) ?? 0;
-    occurrencesByTimestamp.set(row.timestampMs, occurrence + 1);
+    occurrence = lastTime === row.timestampMs ? occurrence + 1 : 0;
+    lastTime = row.timestampMs;
     const candidate = row.timestampMs + occurrence * DUPLICATE_TIMESTAMP_STEP_MS;
     const timestampMs = Math.max(candidate, previousTimestampMs + DUPLICATE_TIMESTAMP_STEP_MS);
     previousTimestampMs = timestampMs;
@@ -292,7 +309,10 @@ export function alignTelemetryChartData(series: readonly TelemetryChartSeries[])
 
   return {
     timestamps,
-    values: series.map((currentSeries) => rows.map((row) => row.values.get(currentSeries.key) ?? null)),
+    values: series.map(({ key }) => {
+      const column = columns.get(key)!;
+      return rows.map((row) => row.values[column]);
+    }),
   };
 }
 
@@ -313,13 +333,12 @@ export function prepareTelemetryCharts(options: PrepareTelemetryChartsOptions): 
   const maxPointsPerSeries = clampPositiveInteger(options.maxPointsPerSeries, DEFAULT_MAX_POINTS_PER_SERIES);
   const groups = groupTelemetryFieldsByUnit(options.fields, options.selectedFieldKeys).map((group) => {
     const series = group.fields.map((field) => {
-      const rawPoints = pointsForField(field, window.samples);
-      const points = decimateTelemetryPoints(rawPoints, maxPointsPerSeries);
+      const points = pointsForField(field, window.samples, maxPointsPerSeries);
       return {
         key: field.key,
         unit: normalizedUnit(field.unit),
         points: Object.freeze(points),
-        latest: rawPoints[rawPoints.length - 1],
+        latest: points[points.length - 1],
       } satisfies TelemetryChartSeries;
     });
     return Object.freeze({ ...group, series: Object.freeze(series) }) as TelemetryChartGroup;

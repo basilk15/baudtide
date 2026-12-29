@@ -629,8 +629,10 @@ export function TelemetryAnalysisWorkspace({
   }), [displayPaused, liveRevision, sessions, resolvedViewedSourceId, displayVisible]);
   useEffect(() => {
     const openIds = new Set(sessions.map(liveSourceId));
-    for (const id of Object.keys(cachedLiveSnapshots.current)) {
-      if (!openIds.has(id)) delete cachedLiveSnapshots.current[id];
+    for (const snapshots of [cachedLiveSnapshots.current, frozenLiveSnapshots.current]) {
+      for (const id of Object.keys(snapshots)) {
+        if (!openIds.has(id)) delete snapshots[id];
+      }
     }
   }, [sessions]);
 
@@ -1416,11 +1418,13 @@ export function TelemetryAnalysisWorkspace({
   const [projectionCache] = useState(() => new TelemetryProjectionCache());
   const combined = useMemo(() => {
     const fields: TelemetryField[] = [];
-    const samples: TelemetrySample[] = [];
+    let samples: TelemetrySample[] = [];
     const gaps: TelemetryGap[] = [];
     const chartKeysByFieldId = new Map(displayFields.map((field) => [field.id, field.chartKey]));
 
-    visibleSources.forEach((source) => {
+    // Only the viewed source contributes samples to the live chart.
+    const source = visibleSources[0];
+    if (source) {
       const range = analysisSourceRange(source);
       const replayEnd = source.kind === 'recorded'
         ? replayTimeline.sourceEnds.get(source.id) ?? source.selection.end
@@ -1438,12 +1442,11 @@ export function TelemetryAnalysisWorkspace({
         const chartKey = chartKeysByFieldId.get(sourceFieldId(source.id, field.key));
         return chartKey ? [[field.key, chartKey] as const] : [];
       }));
-      samples.push(...projectionCache.project(source.snapshot.samples, {
+      samples = projectionCache.project(source.snapshot.samples, {
         sourceId: source.id, fieldKeys, alignment, startMs: range.start,
         epochMs: ANALYSIS_EPOCH_MS, endMs: replayEnd,
-      }));
-    });
-    samples.sort((left, right) => Date.parse(left.timestamp) - Date.parse(right.timestamp));
+      });
+    }
     return {
       fields,
       samples,

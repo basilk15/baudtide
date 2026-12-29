@@ -113,7 +113,7 @@ export class Utf8LineAssembler {
   }
 
   push(bytes: Uint8Array | number[]): string[] {
-    return this.consume(this.decoder.decode(Uint8Array.from(bytes), { stream: true }));
+    return this.consume(this.decoder.decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), { stream: true }));
   }
 
   /** Flushes a decoder tail while deliberately retaining an unfinished line. */
@@ -316,6 +316,7 @@ function parseJsonRecord(value: unknown): ParsedTelemetryPayload | null {
   if (!recordValue(value)) return null;
   const values: Record<string, TelemetryValue> = Object.create(null) as Record<string, TelemetryValue>;
   let invalid = false;
+  let fieldCount = 0;
   const flatten = (current: unknown, path: string, depth: number) => {
     if (invalid || depth > 16) {
       invalid = true;
@@ -323,11 +324,12 @@ function parseJsonRecord(value: unknown): ParsedTelemetryPayload | null {
     }
     const scalar = parseJsonTelemetryValue(current);
     if (scalar) {
-      if (!path || hasOwn(values, path) || Object.keys(values).length >= MAX_FIELDS_PER_RECORD) {
+      if (!path || hasOwn(values, path) || fieldCount >= MAX_FIELDS_PER_RECORD) {
         invalid = true;
         return;
       }
       values[path] = scalar;
+      fieldCount++;
       return;
     }
     if (Array.isArray(current)) {
@@ -338,11 +340,12 @@ function parseJsonRecord(value: unknown): ParsedTelemetryPayload | null {
     if (path) {
       const measurement = jsonMeasurement(current);
       if (measurement) {
-        if (hasOwn(values, path) || Object.keys(values).length >= MAX_FIELDS_PER_RECORD) {
+        if (hasOwn(values, path) || fieldCount >= MAX_FIELDS_PER_RECORD) {
           invalid = true;
           return;
         }
         values[path] = measurement;
+        fieldCount++;
         return;
       }
     }
@@ -356,7 +359,7 @@ function parseJsonRecord(value: unknown): ParsedTelemetryPayload | null {
     }
   };
   flatten(value, '', 0);
-  if (invalid || !Object.keys(values).length) return null;
+  if (invalid || !fieldCount) return null;
   return { format: 'json', schemaId: buildSchemaId('json', values), values };
 }
 
@@ -382,16 +385,18 @@ function parseJsonLine(line: string): JsonLineParseResult {
 
 function parseNamedPairs(line: string): Omit<ParsedRecord, keyof LineMetadata> | null {
   const values: Record<string, TelemetryValue> = Object.create(null) as Record<string, TelemetryValue>;
+  let fieldCount = 0;
   NAMED_PAIR_PATTERN.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = NAMED_PAIR_PATTERN.exec(line)) !== null) {
-    if (Object.keys(values).length >= MAX_FIELDS_PER_RECORD) return null;
+    if (fieldCount >= MAX_FIELDS_PER_RECORD) return null;
     const key = match[1];
     const value = parseFiniteNumber(match[2]);
     if (value === null || hasOwn(values, key)) return null;
     values[key] = { value, unit: normalizeUnit(match[3]) };
+    fieldCount++;
   }
-  if (!Object.keys(values).length) return null;
+  if (!fieldCount) return null;
   return { format: 'pairs', schemaId: buildSchemaId('pairs', values), values };
 }
 
@@ -473,7 +478,7 @@ function parseDelimitedRecord(line: string, header: DelimitedHeader): Omit<Parse
  */
 export class TelemetryLineParser {
   private readonly pendingBySchema = new Map<string, ParsedRecord[]>();
-  private readonly detectedSchemaIds = new Set<string>();
+  private readonly detectedSchemaIds = new Map<string, string>();
   private delimitedHeader: DelimitedHeader | null = null;
   private readonly maxDetectedSchemas: number;
   private customDecoderProfile?: TelemetryDecoderProfile;
@@ -527,14 +532,19 @@ export class TelemetryLineParser {
   }
 
   detectedSchemas() {
-    return [...this.detectedSchemaIds].map((schemaId) => ({
+    return [...this.detectedSchemaIds.keys()].map((schemaId) => ({
       schemaId,
       format: schemaId.slice(0, schemaId.indexOf(':')) as TelemetryFormat,
     }));
   }
 
   private accept(record: ParsedRecord) {
-    if (this.detectedSchemaIds.has(record.schemaId)) return [record];
+    // Reuse the confirmed schema string across the full sample ring.
+    const schemaId = this.detectedSchemaIds.get(record.schemaId);
+    if (schemaId !== undefined) {
+      record.schemaId = schemaId;
+      return [record];
+    }
     const pending = this.pendingBySchema.get(record.schemaId) ?? [];
     pending.push(record);
     this.pendingBySchema.delete(record.schemaId);
@@ -551,7 +561,7 @@ export class TelemetryLineParser {
       if (oldest === undefined) break;
       this.detectedSchemaIds.delete(oldest);
     }
-    this.detectedSchemaIds.add(record.schemaId);
+    this.detectedSchemaIds.set(record.schemaId, record.schemaId);
     return pending;
   }
 }
@@ -609,7 +619,7 @@ export class TelemetrySessionStore {
   }
 
   /** Ingest one event after LiveMonitor has placed it in native sequence order. */
-  ingestOrderedSerialEvent(sessionKey: string, event: SerialDataEvent) {
+  ingestOrderedSerialEvent(sessionKey: string, event: Omit<SerialDataEvent, 'bytes'> & { bytes: number[] | Uint8Array }) {
     if (!sessionKey) return;
     const session = this.ensureSession(sessionKey);
     let snapshotChanged = false;
@@ -749,6 +759,10 @@ export class TelemetrySessionStore {
   }
 
   private appendRecord(sessionKey: string, session: InternalSession, record: ParsedRecord) {
+    // Each parser constructs fresh scalar objects. Freeze them in place and
+    // reuse the entries for field discovery instead of cloning each value.
+    const entries = Object.entries(record.values);
+    for (const [, value] of entries) Object.freeze(value);
     const sample: TelemetrySample = Object.freeze({
       id: `${sessionKey}:sample:${++session.nextSampleId}`,
       timestamp: record.timestamp,
@@ -756,7 +770,7 @@ export class TelemetrySessionStore {
       sequence: record.sequence,
       format: record.format,
       schemaId: record.schemaId,
-      values: cloneValues(record.values),
+      values: Object.freeze(Object.fromEntries(entries)),
     });
     if (session.samples.length < session.maxSamplesPerSession) {
       session.samples.push(sample);
@@ -767,7 +781,7 @@ export class TelemetrySessionStore {
     }
     session.acceptedSampleCount += 1;
     this.observe(sessionKey, { type: 'sample', sample });
-    for (const [key, value] of Object.entries(sample.values)) {
+    for (const [key, value] of entries) {
       const existing = session.fields.get(key);
       if (existing) {
         if (!existing.formats.includes(sample.format)) existing.formats.push(sample.format);
@@ -886,17 +900,14 @@ export function telemetrySnapshotFromCapture(
   return store.getSnapshot(sessionKey);
 }
 
-function cloneValues(values: Readonly<Record<string, Readonly<TelemetryValue>>>): Readonly<Record<string, Readonly<TelemetryValue>>> {
-  const entries = Object.entries(values).map(([key, value]) => [key, Object.freeze({ ...value })] as const);
-  return Object.freeze(Object.fromEntries(entries));
-}
-
-function orderedSamples(session: InternalSession): readonly TelemetrySample[] {
-  if (session.samples.length < session.maxSamplesPerSession || session.sampleWriteIndex === 0) return session.samples;
-  return [
-    ...session.samples.slice(session.sampleWriteIndex),
-    ...session.samples.slice(0, session.sampleWriteIndex),
-  ];
+function orderedSamples(session: InternalSession): TelemetrySample[] {
+  const { samples, sampleWriteIndex } = session;
+  if (!sampleWriteIndex) return samples.slice();
+  const ordered = new Array<TelemetrySample>(samples.length);
+  let next = 0;
+  for (let i = sampleWriteIndex; i < samples.length; i++) ordered[next++] = samples[i];
+  for (let i = 0; i < sampleWriteIndex; i++) ordered[next++] = samples[i];
+  return ordered;
 }
 
 function createSnapshot(sessionKey: string, session: InternalSession): TelemetrySessionSnapshot {
@@ -904,7 +915,7 @@ function createSnapshot(sessionKey: string, session: InternalSession): Telemetry
     sessionKey,
     // Readings are frozen at ingestion. Copy only the ring's ordering so old
     // snapshots remain stable without cloning every retained value per paint.
-    samples: Object.freeze(orderedSamples(session).slice()),
+    samples: Object.freeze(orderedSamples(session)),
     fields: Object.freeze([...session.fields.values()].map((field) => Object.freeze({
       ...field,
       formats: Object.freeze([...field.formats]),

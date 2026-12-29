@@ -213,9 +213,10 @@ function chartOption({
   const rawRanges = series.map((currentSeries) => numericRange(currentSeries.points));
   // Reconnect sentinels change rendered data indices. Timestamp identity keeps
   // normalized hover values tied to their measurement, even after several gaps.
-  const rawValuesByTime = mode === 'compare' && !absoluteOverlay
-    ? aligned.values.map((values) => new Map(aligned.timestamps.map((timestamp, index) => [timestamp * 1_000, values[index]])))
-    : [];
+  const rowByTime = new Map<number, number>();
+  if (!isLanes && !absoluteOverlay) {
+    aligned.timestamps.forEach((timestamp, index) => rowByTime.set(timestamp * 1_000, index));
+  }
 
   const laneTop = 4;
   const laneBottom = hasZoom ? 16 : 10;
@@ -357,16 +358,18 @@ function chartOption({
   const lineSeries = series.map((currentSeries, seriesIndex) => {
     const color = colorForField(fields, currentSeries.key, isLight);
     const values = aligned.values[seriesIndex] ?? [];
-    const normalizedValues = values.map((value) => typeof value === 'number' ? normalizeValue(value, rawRanges[seriesIndex]) : null);
     const scopedGaps = gaps.filter((gap) => !gap.fieldKeys || gap.fieldKeys.includes(currentSeries.key));
     const markerGaps = isLanes ? scopedGaps : gaps;
     // Separate runs have separate sample identities and clocks. Plot each run's
     // actual points so the other run's timestamps do not introduce false gaps.
     const lineData: Array<[number, number | null]> = absoluteOverlay
       ? currentSeries.points.map((point) => [point.timestampMs, point.value])
-      : aligned.timestamps.map((timestamp, index) => [timestamp * 1_000, isLanes ? values[index] ?? null : normalizedValues[index]]);
+      : aligned.timestamps.map((timestamp, index) => {
+        const value = values[index] ?? null;
+        return [timestamp * 1_000, isLanes || value === null ? value : normalizeValue(value, rawRanges[seriesIndex])];
+      });
     scopedGaps.forEach((gap) => lineData.push([gap.timestampMs - 0.001, null]));
-    lineData.sort((a, b) => a[0] - b[0]);
+    if (scopedGaps.length) lineData.sort((a, b) => a[0] - b[0]);
     return {
       id: currentSeries.key,
       name: currentSeries.key,
@@ -483,7 +486,8 @@ function chartOption({
             const seriesIndex = Number.isInteger(item.seriesIndex)
               ? item.seriesIndex!
               : series.findIndex((currentSeries) => currentSeries.key === item.seriesName);
-            const rawValue = rawValuesByTime[seriesIndex]?.get(pair[0]);
+            const row = rowByTime.get(pair[0]);
+            const rawValue = row === undefined ? undefined : aligned.values[seriesIndex]?.[row];
             const value = isLanes || absoluteOverlay ? pair[1] : rawValue;
             if (typeof value !== 'number') return '';
             const currentSeries = series[seriesIndex];
@@ -700,7 +704,14 @@ export const TelemetryCharts = memo(function TelemetryCharts({ samples, fields, 
     maxPointsPerSeries: MAX_RENDERED_POINTS_PER_SERIES,
   }), [fields, gaps, samples, selectedFieldKeys, windowMs]);
   const selectedSeries = useMemo(() => prepared.groups.flatMap((group) => group.series), [prepared.groups]);
-  const aligned = useMemo(() => alignTelemetryChartData(selectedSeries), [selectedSeries]);
+  // Lanes align each plot separately. Only the footer needs a union of ids.
+  const aligned = useMemo(() => mode === 'compare' ? alignTelemetryChartData(selectedSeries) : null, [mode, selectedSeries]);
+  const laneRecordCount = useMemo(() => {
+    if (mode !== 'lanes') return 0;
+    const ids = new Set<string>();
+    for (const series of selectedSeries) for (const point of series.points) ids.add(point.sampleId);
+    return ids.size;
+  }, [mode, selectedSeries]);
   const [theme, setTheme] = useState(() => typeof document !== 'undefined' ? document.documentElement.dataset.theme ?? 'dark' : 'dark');
   const isLight = theme !== 'dark';
   useEffect(() => {
@@ -731,7 +742,7 @@ export const TelemetryCharts = memo(function TelemetryCharts({ samples, fields, 
     return { series, aligned: plotAligned, option, range: numericRange(series.points) };
   }) : [], [mode, fields, isLight, theme, prepared.endMs, prepared.gaps, prepared.startMs, selectedSeries, timeline, markers]);
   const chartablePlots = plots.filter((plot) => plot.option && plot.aligned.timestamps.length);
-  const overlayOption = useMemo(() => mode === 'compare' && aligned.timestamps.length ? chartOption({
+  const overlayOption = useMemo(() => aligned && aligned.timestamps.length ? chartOption({
     fields,
     series: selectedSeries,
     aligned,
@@ -767,7 +778,7 @@ export const TelemetryCharts = memo(function TelemetryCharts({ samples, fields, 
     </section>;
   }
 
-  if (mode === 'compare' && overlayOption) {
+  if (aligned && overlayOption) {
     return <section className="bt-telemetry-view bt-telemetry-overlay" aria-label="Overlaid telemetry comparison" data-paused={paused || undefined}>
       <header className="bt-telemetry-stack-header">
         <div className="bt-telemetry-stack-title"><strong>{absoluteOverlay ? 'Baseline / candidate' : 'Normalized overlay'}</strong><span>{absoluteOverlay ? 'Shared scale · original measurement units' : `${chartableSeries.length} selected · each signal mapped to its own 0–100% range`}</span></div>
@@ -830,7 +841,7 @@ export const TelemetryCharts = memo(function TelemetryCharts({ samples, fields, 
       })}
     </div>
     <footer className="bt-telemetry-view-footer">
-      <span><strong>{aligned.timestamps.length.toLocaleString()}</strong> records in window</span>
+      <span><strong>{laneRecordCount.toLocaleString()}</strong> records in window</span>
       <span>{chartablePlots.length} separate plots</span>
       {prepared.gaps.length ? <span>{prepared.gaps.length} reconnect marker{prepared.gaps.length === 1 ? '' : 's'}</span> : null}
     </footer>

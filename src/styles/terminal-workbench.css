@@ -520,7 +520,11 @@
   overscroll-behavior-y: auto;
 }
 
+/* Track off-screen visibility once per stable block instead of once per row. */
+.sd-terminal-group { content-visibility: auto; line-height: 1.75; }
+
 .signaldeck-shell .sd-monitor .sd-terminal-line {
+  content-visibility: visible;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: var(--space-md);
   padding-inline: var(--space-md);

@@ -9,12 +9,12 @@ type Projection = {
   endMs?: number;
 };
 
+type ProjectedSample = TelemetrySample & { readonly timestampMs: number };
+
 type CachedReading = {
   timestampMs: number;
-  alignedMs: number;
   mapping: string;
-  values: TelemetrySample['values'];
-  projected: TelemetrySample;
+  projected: ProjectedSample;
 };
 
 /** Reuse plotting metadata for immutable readings; retain every reading/value. */
@@ -23,28 +23,43 @@ export class TelemetryProjectionCache {
 
   project(samples: readonly TelemetrySample[], options: Projection): TelemetrySample[] {
     const mapping = JSON.stringify([options.sourceId, [...options.fieldKeys]]);
-    const output: TelemetrySample[] = [];
+    const output: ProjectedSample[] = [];
+    let ordered = true;
+    let lastTime = -Infinity;
+    let lastTimestamp = '';
     for (const sample of samples) {
       const previous = this.readings.get(sample);
       const timestampMs = previous?.timestampMs ?? Date.parse(sample.timestamp);
       if (timestampMs > (options.endMs ?? Infinity)) continue;
       const alignedMs = options.alignment === 'elapsed'
         ? options.epochMs + Math.max(0, timestampMs - options.startMs) : timestampMs;
-      if (previous?.mapping === mapping && previous.alignedMs === alignedMs) {
-        output.push(previous.projected);
+      // Native reads often contain hundreds of records sharing one timestamp.
+      if (alignedMs < lastTime) ordered = false;
+      const reusable = previous?.mapping === mapping ? previous.projected : undefined;
+      if (alignedMs !== lastTime) {
+        lastTime = alignedMs;
+        lastTimestamp = reusable?.timestampMs === alignedMs ? reusable.timestamp : new Date(alignedMs).toISOString();
+      }
+      if (reusable?.timestampMs === alignedMs) {
+        output.push(reusable);
         continue;
       }
-      const timestamp = new Date(alignedMs).toISOString();
-      const values = previous?.mapping === mapping ? previous.values : Object.freeze(Object.fromEntries(
+      const values = reusable?.values ?? Object.freeze(Object.fromEntries(
         Object.entries(sample.values).flatMap(([key, value]) => {
           const chartKey = options.fieldKeys.get(key);
           return chartKey ? [[chartKey, value]] : [];
         }),
       ));
-      const projected = Object.freeze({ ...sample, id: `${options.sourceId}:${sample.id}`, timestamp, values });
-      this.readings.set(sample, { timestampMs, alignedMs, mapping, values, projected });
+      const projected = Object.freeze({
+        ...sample, id: reusable?.id ?? `${options.sourceId}:${sample.id}`,
+        timestamp: lastTimestamp, timestampMs: alignedMs, values,
+      });
+      if (previous && reusable) previous.projected = projected;
+      else this.readings.set(sample, { timestampMs, mapping, projected });
       output.push(projected);
     }
+    // Stable sort only when a source clock actually moves backwards.
+    if (!ordered) output.sort((a, b) => a.timestampMs - b.timestampMs);
     return output;
   }
 }
