@@ -44,6 +44,14 @@ Desktop startup helpers are in `scripts/desktop/`, Python device simulators in `
 
 For a browser connected to the real backend with isolated test data, run `npm run dev` in one terminal and `npm run smoke:desktop` in another. Open `http://localhost:1421`, then connect to the PTY path printed by the smoke server. To exercise watch persistence without a renderer, run `npm run smoke:watches` against that server. Stop the test server with Ctrl-C; its fixture data is retained in the temporary directory printed at startup. These checks do not compile or upload ESP32 firmware.
 
+## Linux packaging
+
+Vite bundles the renderer dependencies into `dist/` and writes their licenses to `dist/THIRD-PARTY-LICENSES.md`. Electron Builder includes the ECharts notice separately. The main process, preload and watch worker use local files, Electron and Node built-ins. Packaging excludes `node_modules/` and Electron tests. If a desktop service gains a runtime package, bundle it or update the file rules before shipping.
+
+Build the Linux distribution with `npm run desktop:dist -- --publish never`. The RPM target needs `rpmbuild`. For system-wide installation, check that package directories are traversable and the app archive, desktop entry and icon are readable by regular users. A restrictive build mask such as `0077` can leave files accessible only to root after installation. Use `umask 022` in the packaging shell and a readable copy of the icon.
+
+For comparable size checks, build both revisions with the same Electron distribution, architecture and target. Compare the AppImage files and `release/linux-unpacked/resources/app.asar` separately. For initial JavaScript, sum the script and module preload files referenced by `dist/index.html`. A fresh session without a restored analysis should load the chart libraries only after opening Visualize.
+
 ## Tracked inputs and local output
 
 Track source code, tests, build configuration, documentation, icons, and both dependency lockfiles. New source files should appear in `git status` without force-adding them.

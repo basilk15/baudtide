@@ -41,6 +41,7 @@ beforeEach(() => {
   visibility = 'visible';
   vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
   localStorage.clear();
+  sessionStorage.clear();
   writes = [];
   const disconnect = new Promise<void>((resolve, reject) => { resolveDisconnect = resolve; rejectDisconnect = reject; });
   desktop.invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
@@ -362,4 +363,142 @@ it.each([true, false])('retains a capture error notification after tab close onl
   } else {
     expect(notifications.textContent).not.toContain('Capture may be incomplete');
   }
+});
+
+async function editInput(selector: string, value: string) {
+  const input = host.querySelector<HTMLInputElement>(selector)!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  return input;
+}
+
+it('searches only the current session and mode, recalling payloads without sending', async () => {
+  const saved = { version: 1, sendMode: 'text', lineEnding: 'crlf', commandHistory: {
+    text: ['READ first', 'OTHER', 'READ second'], hex: ['52 45 41 44'],
+  } };
+  sessionStorage.setItem('baudtide.serial-composer.native-1', JSON.stringify(saved));
+  sessionStorage.setItem('baudtide.serial-composer.native-2', JSON.stringify({
+    ...saved, commandHistory: { text: ['READ private'], hex: [] },
+  }));
+  await act(async () => root.render(<App />));
+  await act(async () => vi.advanceTimersByTimeAsync(140));
+  await act(async () => button('History (3)').click());
+  const results = () => [...host.querySelectorAll('.bt-history-results code')].map((item) => item.textContent);
+  expect(results()).toEqual(['READ second', 'OTHER', 'READ first']);
+  await editInput('[aria-label="Search command history"]', 'read');
+  expect(results()).toEqual(['READ second', 'READ first']);
+  await act(async () => host.querySelector<HTMLButtonElement>('.bt-history-results button')!.click());
+  const draft = host.querySelector<HTMLInputElement>('.sd-send-row input')!;
+  expect(draft.value).toBe('READ second');
+  expect(document.activeElement).toBe(draft);
+  expect(writes).toEqual([]);
+  await act(async () => button('Send').click());
+  expect(writes).toEqual(['READ second\r\n']);
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Send mode"]')!.click());
+  await act(async () => button('Hex').click());
+  await act(async () => button('History (1)').click());
+  expect(results()).toEqual(['52 45 41 44']);
+});
+
+it('previews the exact text and hex drafts, including changed endings and invalid bytes', async () => {
+  await act(async () => root.render(<App />));
+  await act(async () => vi.advanceTimersByTimeAsync(140));
+  const bytes = () => host.querySelector('.bt-byte-preview')?.textContent;
+  await editInput('.sd-send-row input', 'é');
+  expect(bytes()).toBeUndefined();
+  await act(async () => button('Preview bytes').click());
+  expect(bytes()).toBe('C3 A9 0A');
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Line ending, LF"]')!.click());
+  await act(async () => button('CRLF').click());
+  expect(bytes()).toBe('C3 A9 0D 0A');
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Send mode"]')!.click());
+  await act(async () => button('Hex').click());
+  await editInput('.sd-send-row input', 'FF,,00');
+  expect(bytes()).toBeUndefined();
+  expect(host.querySelector('.bt-inspector-body [role="alert"]')?.textContent).toContain('separator');
+  await editInput('.sd-send-row input', 'FF, 0x00');
+  expect(bytes()).toBe('FF 00');
+  expect(writes).toEqual([]);
+  expect(desktop.invoke.mock.calls.some(([name]) => name === 'send_serial_bytes')).toBe(false);
+});
+
+it('validates the repeat limit, counts completed writes and re-enables the composer', async () => {
+  await act(async () => root.render(<App />));
+  await act(async () => vi.advanceTimersByTimeAsync(140));
+  const draft = await editInput('.sd-send-row input', 'TEST');
+  await act(async () => host.querySelector<HTMLInputElement>('.bt-repeat-limit input')!.click());
+  await editInput('[aria-label="Total sends"]', '0');
+  await act(async () => button('Start repeating').click());
+  expect(writes).toEqual([]);
+  expect(host.textContent).toContain('whole number');
+  await editInput('[aria-label="Total sends"]', '2');
+  await act(async () => button('Start repeating').click());
+  expect(writes).toEqual(['TEST\n']);
+  expect(draft.disabled).toBe(true);
+  expect(host.textContent).toContain('1 of 2 sent');
+  await act(async () => vi.advanceTimersByTimeAsync(3000));
+  expect(writes).toEqual(['TEST\n', 'TEST\n']);
+  expect(draft.disabled).toBe(false);
+  expect(button('Start repeating').disabled).toBe(false);
+});
+
+it('freezes only filtered, paused rows and their context while live data continues', async () => {
+  const writeText = vi.fn().mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { clipboard: { writeText } });
+  await act(async () => root.render(<App />));
+  await act(async () => vi.advanceTimersByTimeAsync(140));
+  let sequence = 0;
+  const emit = async (text: string) => act(async () => {
+    sequence++;
+    desktop.listeners.get('serial-data')!.forEach((callback) => callback({
+      sessionId: 'native-1', sequence, timestamp: '2026-08-10T10:00:00.000Z',
+      bytes: [...new TextEncoder().encode(text)], text: '', port: '/dev/ttyUSB0',
+    }));
+    await vi.advanceTimersByTimeAsync(32);
+  });
+  const rows = () => [...host.querySelectorAll('.sd-terminal-line code')].map((row) => row.textContent);
+  const trigger = host.querySelector<HTMLButtonElement>('[aria-label="Display snapshot"]')!;
+  expect(trigger.disabled).toBe(true);
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Open live output filters"]')!.click());
+  await act(async () => button('Errors').click());
+  await emit('boot\nbefore\nER');
+  expect(rows()).toEqual([]);
+  await emit('ROR 1\nafter\nother\n');
+  expect(rows()).toEqual(['ERROR 1']);
+  await act(async () => {
+    const radius = host.querySelector<HTMLSelectElement>('.bt-filter-context select')!;
+    radius.value = '1';
+    radius.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(rows()).toEqual(['before', 'ERROR 1', 'after']);
+  expect(host.querySelectorAll('.sd-terminal-line.is-filtered')).toHaveLength(1);
+  expect(host.textContent).toContain('1 of 5 displayed lines match. 3 shown with context.');
+  await act(async () => button('Pause display').click());
+  await emit('ERROR 2\n');
+  await act(async () => trigger.click());
+  expect(host.querySelector('.bt-snapshot pre')?.textContent).toMatch(/^\[\d\d:\d\d:\d\d\.000\] before/);
+  await act(async () => button('Resume display').click());
+  expect(rows()).toContain('ERROR 2');
+  await act(async () => host.querySelector<HTMLInputElement>('.bt-snapshot input')!.click());
+  const expected = 'before\nERROR 1\nafter\n';
+  expect(host.querySelector('.bt-snapshot pre')?.textContent).toBe(expected);
+  await act(async () => button('Copy snapshot').click());
+  expect(host.textContent).toContain('Clipboard unavailable');
+  await act(async () => button('Copy snapshot').click());
+  expect(writeText).toHaveBeenLastCalledWith(expected);
+  expect(host.textContent).toContain('Snapshot copied.');
+  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close snapshot"]')!.click());
+  expect(document.activeElement).toBe(trigger);
+  expect(host.querySelector('.bt-snapshot')).toBeNull();
+  await act(async () => trigger.click());
+  await act(async () => button('Wi-Fi').click());
+  expect(rows()).toEqual([]);
+  expect(host.querySelector('.bt-snapshot pre')?.textContent).toContain('ERROR 2');
+  await act(async () => host.querySelector('.bt-snapshot')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(trigger.disabled).toBe(true);
+  expect(document.activeElement).toBe(host.querySelector('.sd-terminal-output'));
+  await act(async () => button('Clear filter').click());
+  expect(rows()).toEqual(['boot', 'before', 'ERROR 1', 'after', 'other', 'ERROR 2']);
 });

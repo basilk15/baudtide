@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TerminalRowGroups } from './terminalRows';
+import { filterTerminalRows, TerminalRowGroups } from './terminalRows';
 
 const rows = Array.from({ length: 600 }, (_, id) => ({ id: String(id), text: `line ${id}` }));
 
@@ -31,5 +31,24 @@ describe('stable terminal row groups', () => {
     expect(groups.group(filtered).flat()).toEqual(filtered);
     expect(groups.group(changed).flat()).toEqual(changed);
     expect(groups.group([])).toEqual([]);
+  });
+});
+
+describe('terminal filter context', () => {
+  const sample = rows.slice(0, 12);
+  const matches = (row: typeof rows[number]) => ['0', '4', '5', '11'].includes(row.id);
+
+  it('counts just the matches and merges overlapping windows at both edges', () => {
+    const result = filterTerminalRows(sample, matches, 1);
+    expect(result.count).toBe(4);
+    expect(result.visible.map((row) => row.id)).toEqual(['0', '1', '3', '4', '5', '6', '10', '11']);
+    expect(result.visible[2]).toBe(rows[3]);
+    expect(filterTerminalRows(sample, matches, 10).visible).toEqual(sample);
+  });
+
+  it('returns only matches by default and no context without a hit', () => {
+    expect(filterTerminalRows(sample, matches, 0).visible).toEqual(sample.filter(matches));
+    expect(filterTerminalRows(sample, () => false, 5)).toEqual({ visible: [], count: 0 });
+    expect(filterTerminalRows([], matches, 1)).toEqual({ visible: [], count: 0 });
   });
 });

@@ -1,5 +1,10 @@
 # Unreleased
 
+- Search the live terminal’s text or hex command history, load a command for editing, and preview its exact outgoing bytes before sending.
+- Set an optional total for repeat sending and follow completed writes. Continuous repeat remains the default.
+- Show up to ten surrounding lines on either side of a live filter match. Freeze a snapshot of the displayed lines to copy or save as TXT with optional timestamps.
+- Reduce Linux package size by excluding duplicate renderer dependencies and tests. Load Saved logs, Preferences, Mobile share and Help on first use. Reuse filter matches and command controls as serial data arrives.
+
 - Preview and copy Markdown comparison reports for current comparisons and saved results, including measurements, checks, provenance and evidence caveats. Local capture paths are opt-in; no uploads or raw captures are included, and manual selection remains available when clipboard access fails.
 
 - Save named capture-library views and restore their query, complete-search scope, state, sort, favorite and tag filters together. Manage up to 24 local views inline, with confirmed removal and storage recovery guidance; captures and bundles remain unchanged.

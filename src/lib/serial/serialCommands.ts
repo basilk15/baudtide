@@ -1,6 +1,13 @@
 import { lineEndingText, type LineEnding } from '../preferences/preferences';
 export const MAX_SERIAL_WRITE_BYTES = 64 * 1024;
 export const MAX_COMMAND_PRESETS = 24;
+export const MAX_REPEAT_SENDS = 10_000;
+export const hexBytes: readonly string[] = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, '0').toUpperCase());
+
+export function formatHexBytes(bytes: readonly number[]) {
+  return bytes.map((byte) => hexBytes[byte]).join(' ');
+}
+
 export type SerialCommand = { id: string; name: string; payload: string; mode: 'text' | 'hex'; lineEnding: LineEnding };
 
 export function parseHexBytes(input: string): { bytes: number[] } | { error: string } {
@@ -76,14 +83,25 @@ export class CommandRepeater {
   private generation = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   stop() { this.generation += 1; clearTimeout(this.timer); this.timer = undefined; }
-  start(send: () => Promise<void>, intervalMs: number, onError: (error: unknown) => void) {
+  start(send: () => Promise<void>, intervalMs: number, onError: (error: unknown) => void,
+    limit?: { total: number; onProgress: (completed: number) => void }) {
     if (!Number.isSafeInteger(intervalMs) || intervalMs < 100 || intervalMs > 3_600_000) throw new Error('Repeat interval must be between 0.1 and 3,600 seconds.');
+    if (limit && (!Number.isSafeInteger(limit.total) || limit.total < 1 || limit.total > MAX_REPEAT_SENDS)) {
+      throw new Error('Enter a whole number of sends from 1 to 10,000.');
+    }
     this.stop();
     const generation = this.generation;
+    let completed = 0;
     const tick = async () => {
       if (generation !== this.generation) return;
       try { await send(); }
       catch (error) { if (generation === this.generation) { this.stop(); onError(error); } return; }
+      if (generation !== this.generation) return;
+      if (limit) {
+        completed += 1;
+        limit.onProgress(completed);
+        if (completed === limit.total) return;
+      }
       if (generation === this.generation) this.timer = setTimeout(() => void tick(), intervalMs);
     };
     void tick();

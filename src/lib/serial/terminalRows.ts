@@ -24,3 +24,18 @@ export class TerminalRowGroups<T extends object> {
     return output;
   }
 }
+
+/** Merge overlapping context windows in display order, retaining row identity. */
+export function filterTerminalRows<T>(rows: readonly T[], matches: (row: T) => boolean, radius: number) {
+  const visible: T[] = [];
+  let count = 0;
+  let next = 0;
+  for (let i = 0; i < rows.length; i++) {
+    if (!matches(rows[i])) continue;
+    count++;
+    next = Math.max(next, i - radius);
+    const end = Math.min(rows.length, i + radius + 1);
+    while (next < end) visible.push(rows[next++]);
+  }
+  return { visible, count };
+}

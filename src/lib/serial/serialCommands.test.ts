@@ -47,6 +47,32 @@ describe('saved serial commands', () => {
 });
 
 describe('repeat lifecycle', () => {
+  it.each([1, 3])('finishes after exactly %i successful sends, including the first', async (total) => {
+    vi.useFakeTimers();
+    const send = vi.fn().mockResolvedValue(undefined);
+    const onProgress = vi.fn();
+    new CommandRepeater().start(send, 100, vi.fn(), { total, onProgress });
+    expect(send).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(send).toHaveBeenCalledTimes(total);
+    expect(onProgress.mock.calls.flat()).toEqual(Array.from({ length: total }, (_, i) => i + 1));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('never falls back to unlimited sends for an invalid count', () => {
+    const send = vi.fn();
+    for (const total of [0, -1, 1.5, Infinity, NaN, 10001]) {
+      expect(() => new CommandRepeater().start(send, 100, vi.fn(), { total, onProgress: vi.fn() })).toThrow();
+    }
+    expect(send).not.toHaveBeenCalled();
+  });
+  it('does not report completion for a late write after cancellation', async () => {
+    const repeat = new CommandRepeater();
+    const onProgress = vi.fn();
+    repeat.start(async () => {}, 100, vi.fn(), { total: 1, onProgress });
+    repeat.stop();
+    await Promise.resolve();
+    expect(onProgress).not.toHaveBeenCalled();
+  });
   it('stops immediately without overlap or restarting after a late write', async () => {
     vi.useFakeTimers();
     let finish!: () => void;

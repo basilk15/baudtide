@@ -30,6 +30,14 @@ BaudTide is an open-source Linux desktop app for monitoring ESP32, Arduino, and 
 
 Try sample recordings without hardware: **Saved logs → Examples**.
 
+## Inspecting a live session
+
+- **History** searches up to 50 recent commands in the current session and mode. Load a result to edit it. Text uses the current line ending. Only an explicit send, repeat or sequence writes to the device.
+- **Preview bytes** shows the byte count and hexadecimal data for the current draft. Text includes UTF-8 encoding and the selected ending. Hex mode adds no ending.
+- **Limit sends** sets a total from 1 to 10,000, including the first immediate write. Leave it unchecked for continuous repeats. Stop cancels future writes.
+- In **Live filters**, choose how many lines to show on each side of a match. Overlapping ranges appear once. The match count excludes surrounding lines.
+- Use the camera button to freeze a **Display snapshot** of the current filtered or paused display, up to 500 rows. Review the text, choose whether to include timestamps, then copy it or save a TXT file. Snapshots can include sent commands and system messages. The original raw capture continues independently.
+
 ## Download
 
 Linux x86_64: **[AppImage, DEB, and RPM](https://github.com/basilk15/baudtide/releases/latest)**.

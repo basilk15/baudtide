@@ -1,17 +1,25 @@
-import { forwardRef, memo, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
-import { AlertTriangle, Check, ChevronDown, ChevronsDown, CirclePause, CirclePlay, Copy, Eraser, LoaderCircle, PlugZap, RotateCw, Search, Send, SlidersHorizontal, TerminalSquare, WifiOff, X } from 'lucide-react';
+import { forwardRef, memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { AlertTriangle, Camera, Check, ChevronDown, ChevronsDown, CirclePause, CirclePlay, Copy, Eraser, LoaderCircle, PlugZap, RotateCw, Search, Send, SlidersHorizontal, TerminalSquare, WifiOff, X } from 'lucide-react';
 import { listenForSerialData, listenForSerialStatus, takePendingNativeSerialData, type SerialDataEvent } from '../../lib/serial/serial';
 import { liveTelemetryStore } from '../../lib/telemetry/telemetry';
 import { lineEndingText, type DisplayEncoding, type LineEnding } from '../../lib/preferences/preferences';
 import { ThemedSelect } from '../ui/ThemedSelect';
 import './live-monitor.css';
 import './live-monitor-preferences.css';
-import { commandBytes, type SerialCommand } from '../../lib/serial/serialCommands';
+import { commandBytes, formatHexBytes, hexBytes, type SerialCommand } from '../../lib/serial/serialCommands';
+import { CommandInspector } from './CommandInspector';
+import './terminal-tools.css';
 import { CommandPresetsPanel } from './CommandPresetsPanel';
 import { LogRulesPanel } from './LogRulesPanel';
 import { CommandSequencePanel } from './CommandSequencePanel';
-import { TerminalRowGroups } from '../../lib/serial/terminalRows';
+import { TerminalSnapshot, type DisplaySnapshot } from './TerminalSnapshot';
+import { filterTerminalRows, TerminalRowGroups } from '../../lib/serial/terminalRows';
 import { useDocumentVisible } from '../../hooks/useDocumentVisible';
+
+// Receiving data should not rebuild command editors and rule lists every frame.
+const Presets = memo(CommandPresetsPanel);
+const Sequences = memo(CommandSequencePanel);
+const LogRules = memo(LogRulesPanel);
 
 export type MonitorConnectionState = 'connected' | 'reconnecting' | 'disconnected' | 'error';
 export type AutoReconnectStatus = { attempt: number; nextRetryAt: number };
@@ -167,18 +175,18 @@ const TerminalLine = memo(function TerminalLine({ line, showTimestamps, filtered
 }) {
   return <div className={`sd-terminal-line ${line.kind ?? 'data'} ${filtered ? 'is-filtered' : ''}`}>
     {showTimestamps && <time>{line.timestamp}</time>}
-    <code>{pattern ? <HighlightedOutput text={line.text} pattern={pattern} /> : line.text}</code>
+    <code>{filtered && pattern ? <HighlightedOutput text={line.text} pattern={pattern} /> : line.text}</code>
   </div>;
 });
 
-const TerminalRowGroup = memo(function TerminalRowGroup({ rows, showTimestamps, filtered, pattern }: {
+const TerminalRowGroup = memo(function TerminalRowGroup({ rows, showTimestamps, matches, pattern }: {
   rows: readonly MonitorLine[];
   showTimestamps: boolean;
-  filtered: boolean;
+  matches: ((line: MonitorLine) => boolean) | null;
   pattern: RegExp | null;
 }) {
   return <div className="sd-terminal-group" style={{ containIntrinsicBlockSize: `auto ${rows.length}lh` }}>
-    {rows.map((line) => <TerminalLine key={line.id} line={line} showTimestamps={showTimestamps} filtered={filtered} pattern={pattern} />)}
+    {rows.map((line) => <TerminalLine key={line.id} line={line} showTimestamps={showTimestamps} filtered={matches?.(line) ?? false} pattern={pattern} />)}
   </div>;
 });
 
@@ -254,7 +262,6 @@ function timestampForEvent(event: DisplayChunk) {
 }
 
 // Keep CR/LF intact for the streaming delimiter parser in every display mode.
-const hexBytes = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, '0').toUpperCase());
 const hexDisplay = hexBytes.map((hex, byte) => byte === 13 ? '\r' : byte === 10 ? '\n' : `${hex} `);
 const asciiDisplay = hexBytes.map((hex, byte) => byte === 13 || byte === 10 || byte === 9 || (byte >= 32 && byte <= 126)
   ? String.fromCharCode(byte) : `\\x${hex}`);
@@ -337,12 +344,19 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
   const [isFindOpen, setFindOpen] = useState(false);
   const [filterPreset, setFilterPreset] = useState<OutputFilterPreset>('all');
   const [outputFilter, setOutputFilter] = useState('');
+  const [contextRadius, setContextRadius] = useState(0);
+  const [snapshot, setSnapshot] = useState<DisplaySnapshot | null>(null);
+  const outputRef = useRef<HTMLDivElement>(null);
+  const snapshotButton = useRef<HTMLButtonElement>(null);
   const [capturePathCopyStatus, setCapturePathCopyStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const [retryClock, setRetryClock] = useState(() => Date.now());
   const filterPanelId = useId();
   const filterInputId = useId();
   const filterStatusId = useId();
   const sendInputId = useId();
+  const sendInputRef = useRef<HTMLInputElement>(null);
+  const draft = useMemo(() => ({ payload: outgoing, mode: sendMode, lineEnding: sendLineEnding }), [outgoing, sendMode, sendLineEnding]);
+  const composerDisabled = connectionState !== 'connected' || isSending || isRepeating || isSequenceRunning;
 
   useEffect(() => {
     if (!autoReconnectStatus) return undefined;
@@ -352,7 +366,6 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
   }, [autoReconnectStatus]);
   const sendHintId = useId();
   const sendErrorId = useId();
-  const outputRef = useRef<HTMLDivElement>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
   const filterButtonRef = useRef<HTMLButtonElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
@@ -520,12 +533,32 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
 
   const visibleLines = useMemo(() => isPaused ? pausedLines : lines, [isPaused, lines, pausedLines]);
   const normalizedOutputFilter = outputFilter.trim();
-  const matchPattern = useMemo(() => outputMatchPattern(filterPreset, normalizedOutputFilter), [filterPreset, normalizedOutputFilter]);
-  const filteredLines = useMemo(() => {
-    return matchPattern ? visibleLines.filter((line) => lineMatchesOutputFilter(line, filterPreset, matchPattern)) : visibleLines;
-  }, [filterPreset, matchPattern, visibleLines]);
+  const matchesFilter = useMemo(() => {
+    const pattern = outputMatchPattern(filterPreset, normalizedOutputFilter);
+    if (!pattern) return null;
+    // Row objects are immutable, including replacements for partial lines.
+    // Recheck only new rows while a filter is active.
+    const cache = new WeakMap<MonitorLine, boolean>();
+    return (line: MonitorLine) => {
+      const cached = cache.get(line);
+      if (cached !== undefined) return cached;
+      const hit = lineMatchesOutputFilter(line, filterPreset, pattern);
+      cache.set(line, hit);
+      return hit;
+    };
+  }, [filterPreset, normalizedOutputFilter]);
+  const { visible: filteredLines, count: matchCount } = useMemo(() => matchesFilter
+    ? filterTerminalRows(visibleLines, matchesFilter, contextRadius)
+    : { visible: visibleLines, count: visibleLines.length }, [matchesFilter, visibleLines, contextRadius]);
   const highlightPattern = useMemo(() => outputHighlightPattern(filterPreset, normalizedOutputFilter), [filterPreset, normalizedOutputFilter]);
-  const filterIsActive = filterPreset !== 'all' && (filterPreset !== 'custom' || Boolean(normalizedOutputFilter));
+  const filterIsActive = Boolean(matchesFilter);
+  const canSnapshot = filteredLines.length > 0;
+  const closeSnapshot = useCallback(() => {
+    setSnapshot(null);
+    // Filtering can empty the display while a frozen snapshot is open.
+    if (canSnapshot) snapshotButton.current?.focus();
+    else outputRef.current?.focus();
+  }, [canSnapshot]);
   const [rowGroups] = useState(() => new TerminalRowGroups<MonitorLine>());
   const groupedLines = useMemo(() => rowGroups.group(filteredLines), [filteredLines, rowGroups]);
 
@@ -663,9 +696,9 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
     skipNextLineFeedRef.current = false;
   };
 
-  const appendDisplayLine = (line: MonitorLine) => {
+  const appendDisplayLine = useCallback((line: MonitorLine) => {
     setLines((current) => [...current, line].slice(-MAX_DISPLAY_ROWS));
-  };
+  }, []);
 
   const queueInactiveDisplayEvent = (event: DisplayChunk) => {
     const pending = pendingDisplayEventsRef.current;
@@ -943,7 +976,7 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
     scheduleAutoScroll(true);
   };
 
-  const transmitCommand = async (command: Pick<SerialCommand, 'payload' | 'mode' | 'lineEnding'>) => {
+  const transmitCommand = useCallback(async (command: Pick<SerialCommand, 'payload' | 'mode' | 'lineEnding'>) => {
     if (sendInFlightRef.current) throw new Error('A serial write is still in progress.');
     if (!nativeSession || connectionState !== 'connected') throw new Error('Reconnect before sending a command.');
     const bytes = commandBytes(command);
@@ -957,14 +990,14 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
         if (!onSend) throw new Error('Serial text sending is unavailable.');
         await onSend(command.payload + lineEndingText(command.lineEnding));
       }
-      const preview = command.mode === 'hex' ? bytes.map((byte) => byte.toString(16).padStart(2, '0').toUpperCase()).join(' ') : command.payload;
+      const preview = command.mode === 'hex' ? formatHexBytes(bytes) : command.payload;
       appendDisplayLine({ id: `sent-${Date.now()}`, timestamp: currentTimestamp(), text: `> ${command.mode === 'hex' ? '[hex] ' : ''}${preview}`, kind: 'system' });
       setCommandHistory((history) => {
         const previous = history[command.mode];
         return previous[previous.length - 1] === command.payload ? history : { ...history, [command.mode]: [...previous, command.payload].slice(-MAX_COMMAND_HISTORY) };
       });
     } finally { sendInFlightRef.current = false; setSending(false); }
-  };
+  }, [nativeSession, connectionState, onSend, onSendBytes, appendDisplayLine]);
 
   const send = async (event: FormEvent) => {
     event.preventDefault();
@@ -975,13 +1008,26 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
     } catch (error) { setSendError(error instanceof Error ? error.message : 'Could not send command.'); }
   };
 
-  const changeOutgoing = (value: string) => {
+  const changeOutgoing = useCallback((value: string) => {
     setOutgoing(value);
-    if (historyIndex !== null) setHistoryIndex(null);
+    setHistoryIndex(null);
     historyDraftRef.current = value;
     modeDraftsRef.current[sendMode] = value;
-    if (sendError) setSendError(null);
-  };
+    setSendError(null);
+  }, [sendMode]);
+
+  const recallCommand = useCallback((payload: string) => {
+    changeOutgoing(payload);
+    sendInputRef.current?.focus();
+  }, [changeOutgoing]);
+
+  const loadPreset = useCallback((command: SerialCommand) => {
+    setOutgoing(command.payload);
+    setSendMode(command.mode);
+    setSendLineEnding(command.lineEnding);
+    setHistoryIndex(null);
+    setSendError(null);
+  }, []);
 
   const changeSendMode = (mode: SendMode) => {
     if (mode === sendMode) return;
@@ -1069,6 +1115,7 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
     }
     displayBatchRef.current = { appended: [] };
     setLines([]);
+    setSnapshot(null);
     if (isPaused) setPausedLines([]);
     setWaitingLines(0);
     setShowClearConfirm(false);
@@ -1113,6 +1160,7 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
   const clearOutputFilter = () => {
     setFilterPreset('all');
     setOutputFilter('');
+    setContextRadius(0);
   };
 
   const copyCapturePath = async () => {
@@ -1264,12 +1312,18 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
               aria-label={isFindOpen
                 ? 'Hide live output filters'
                 : filterIsActive
-                  ? `Open live output filters. ${filteredLines.length} of ${visibleLines.length} displayed lines match.`
+                  ? `Open live output filters. ${matchCount} of ${visibleLines.length} displayed lines match.`
                   : 'Open live output filters'}
               title={isFindOpen ? 'Hide filter controls' : 'Filter live output'}
             >
               <Search size={16} />
             </button>
+            <button ref={snapshotButton} type="button" className={`sd-monitor-icon-button${snapshot ? ' active' : ''}`}
+              aria-expanded={Boolean(snapshot)} aria-label="Display snapshot" title="Copy or save displayed lines"
+              disabled={!snapshot && !canSnapshot}
+              onClick={() => snapshot ? closeSnapshot() : setSnapshot({
+                lines: filteredLines, timestamps: showTimestamps, paused: isPaused, filtered: filterIsActive, createdAt: new Date(),
+              })}><Camera size={16} /></button>
             <button className="sd-monitor-icon-button" type="button" onClick={() => setShowClearConfirm(true)} aria-label="Clear monitor display" title="Clear display"><Eraser size={16} /></button>
           </div>
         </div>
@@ -1296,6 +1350,11 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
                 <button className={filterPreset === 'wifi' ? 'active wifi' : ''} type="button" aria-pressed={filterPreset === 'wifi'} onClick={() => selectFilterPreset('wifi')}>Wi-Fi</button>
                 <button className={filterPreset === 'custom' ? 'active' : ''} type="button" aria-pressed={filterPreset === 'custom'} onClick={() => selectFilterPreset('custom')}>Custom</button>
               </div>
+              {filterPreset !== 'all' && <label className="bt-filter-context">Lines on each side
+                <select value={contextRadius} onChange={(event) => setContextRadius(Number(event.target.value))}>
+                  {[0, 1, 2, 3, 5, 10].map((radius) => <option key={radius} value={radius}>{radius}</option>)}
+                </select>
+              </label>}
             </div>
             {filterPreset === 'custom' && (
               <div className="sd-terminal-filter-query">
@@ -1309,13 +1368,13 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
                   aria-describedby={filterStatusId}
                   maxLength={256}
                 />
-                <span aria-hidden="true">{normalizedOutputFilter ? `${filteredLines.length} match${filteredLines.length === 1 ? '' : 'es'}` : 'Type to filter'}</span>
+                <span aria-hidden="true">{normalizedOutputFilter ? `${matchCount} match${matchCount === 1 ? '' : 'es'}` : 'Type to filter'}</span>
               </div>
             )}
             <div className="sd-terminal-filter-footer">
               <span id={filterStatusId} role="status" aria-live="polite">
                 {filterIsActive
-                  ? `${filteredLines.length} of ${visibleLines.length} displayed lines match. Raw capture is unchanged.`
+                  ? `${matchCount} of ${visibleLines.length} displayed lines match. ${contextRadius ? `${filteredLines.length} shown with context. ` : ''}Raw capture is unchanged.`
                   : 'Choose a filter to focus the live display. Raw capture is unchanged.'}
               </span>
               <div className="sd-terminal-filter-actions">
@@ -1325,6 +1384,7 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
             </div>
           </section>
         )}
+        {snapshot && <TerminalSnapshot snapshot={snapshot} onClose={closeSnapshot} />}
         <div className={`sd-terminal-output ${showTimestamps ? '' : 'no-timestamps'}`} ref={outputRef} tabIndex={0} onWheel={(event) => { if (!event.ctrlKey && !event.metaKey) noteUserScrollIntent(event.deltaY < 0); }}
           onTouchMove={() => noteUserScrollIntent()} onPointerDown={beginPointerScroll} onPointerUp={endPointerScroll} onPointerCancel={endPointerScroll} onKeyDown={(event) => {
           if (['ArrowUp', 'Home', 'PageUp'].includes(event.key)) noteUserScrollIntent(true);
@@ -1340,14 +1400,16 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
           {!visibleLines.length && <div className="sd-terminal-empty"><TerminalSquare size={23} /><strong>Display cleared</strong><span>New incoming bytes will appear here. The active log is still recording.</span></div>}
           {visibleLines.length > 0 && !filteredLines.length && <div className="sd-terminal-empty"><Search size={23} /><strong>No matching output</strong><span>Try a different filter or clear the search.</span></div>}
           <div ref={rowsRef}>
-            {groupedLines.map((rows, index) => <TerminalRowGroup key={index === 0 ? 'head' : rows[0].id} rows={rows} showTimestamps={showTimestamps} filtered={filterIsActive} pattern={highlightPattern} />)}
+            {groupedLines.map((rows, index) => <TerminalRowGroup key={index === 0 ? 'head' : rows[0].id} rows={rows} showTimestamps={showTimestamps} matches={matchesFilter} pattern={highlightPattern} />)}
           </div>
           {isPaused && <div className="sd-paused-note"><CirclePause size={15} /> Display paused. {waitingLines} {waitingLines === 1 ? 'new line is' : 'new lines are'} waiting.</div>}
         </div>
-        <form className="sd-send-form" onSubmit={send}>
-          <label htmlFor={sendInputId}>Send {sendMode === 'hex' ? 'hex bytes' : 'text'}</label>
-          <div className="sd-send-row">
+        <section className="sd-send-form">
+          <CommandInspector key={sessionId} inputId={sendInputId} draft={draft} history={commandHistory[sendMode]}
+            disabled={composerDisabled} onRecall={recallCommand} />
+          <form className="sd-send-row" onSubmit={send}>
             <input
+              ref={sendInputRef}
               id={sendInputId}
               value={outgoing}
               onChange={(event) => changeOutgoing(event.target.value)}
@@ -1357,12 +1419,12 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
               placeholder={connectionState === 'connected'
                 ? sendMode === 'hex' ? '48 65 6C 6C 6F or 0x48, 0x65…' : 'Type a command…'
                 : 'Reconnect to send a command'}
-              disabled={connectionState !== 'connected' || isSending || isRepeating || isSequenceRunning}
+              disabled={composerDisabled}
             />
-            <label className="sd-send-mode"><span>Mode</span><ThemedSelect compact label="Send mode" value={sendMode} placeholder="Choose mode" options={[{ value: 'text', label: 'Text' }, { value: 'hex', label: 'Hex' }]} onChange={(value) => changeSendMode(value as SendMode)} disabled={connectionState !== 'connected' || isSending || isRepeating || isSequenceRunning} /></label>
-            {sendMode === 'text' && <label className="sd-send-ending"><span>Ending</span><ThemedSelect compact announceSelection label="Line ending" value={sendLineEnding} placeholder="Choose ending" options={[{ value: 'lf', label: 'LF' }, { value: 'crlf', label: 'CRLF' }, { value: 'cr', label: 'CR' }, { value: 'none', label: 'None' }]} onChange={(value) => setSendLineEnding(value as LineEnding)} disabled={connectionState !== 'connected' || isSending || isRepeating || isSequenceRunning} /></label>}
-            <button className="sd-primary-button" type="submit" disabled={!outgoing.trim() || isSending || isRepeating || isSequenceRunning || connectionState !== 'connected'}>{isSending ? <LoaderCircle className="sd-spin" size={16} /> : <Send size={16} />} Send</button>
-          </div>
+            <label className="sd-send-mode"><span>Mode</span><ThemedSelect compact label="Send mode" value={sendMode} placeholder="Choose mode" options={[{ value: 'text', label: 'Text' }, { value: 'hex', label: 'Hex' }]} onChange={(value) => changeSendMode(value as SendMode)} disabled={composerDisabled} /></label>
+            {sendMode === 'text' && <label className="sd-send-ending"><span>Ending</span><ThemedSelect compact announceSelection label="Line ending" value={sendLineEnding} placeholder="Choose ending" options={[{ value: 'lf', label: 'LF' }, { value: 'crlf', label: 'CRLF' }, { value: 'cr', label: 'CR' }, { value: 'none', label: 'None' }]} onChange={(value) => setSendLineEnding(value as LineEnding)} disabled={composerDisabled} /></label>}
+            <button className="sd-primary-button" type="submit" disabled={!outgoing.trim() || composerDisabled}>{isSending ? <LoaderCircle className="sd-spin" size={16} /> : <Send size={16} />} Send</button>
+          </form>
           {sendError && <span className="sd-send-error" id={sendErrorId} role="alert">{sendError}</span>}
           <span id={sendHintId}>{nativeSession
             ? sendMode === 'hex'
@@ -1371,14 +1433,14 @@ export const LiveMonitor = forwardRef<LiveMonitorHandle, LiveMonitorProps>(funct
             : sendMode === 'hex'
               ? 'Browser preview only · hex payloads are not transmitted · use two-digit bytes separated by spaces or commas'
               : `Browser preview only · ${lineEndingLabel(sendLineEnding)} selected for desktop sends · ↑/↓ recalls text commands`}</span>
-        </form>
-        <CommandPresetsPanel stopRef={stopRepeatingRef} identity={commandIdentity ?? telemetrySessionKey ?? sessionId ?? sessionName} sessionId={sessionId} enabled={nativeSession && connectionState === 'connected' && displayActive && documentVisible && !isSequenceRunning}
-          draft={{ payload: outgoing, mode: sendMode, lineEnding: sendLineEnding }} onSend={transmitCommand} onRepeatingChange={setRepeating}
-          onLoad={(command) => { setOutgoing(command.payload); setSendMode(command.mode); setSendLineEnding(command.lineEnding); setHistoryIndex(null); setSendError(null); }} />
-        {nativeSession && commandIdentity && <CommandSequencePanel identity={commandIdentity} sessionId={sessionId} capturePath={capturePath} sourceName={sessionName}
+        </section>
+        <Presets stopRef={stopRepeatingRef} identity={commandIdentity ?? telemetrySessionKey ?? sessionId ?? sessionName} sessionId={sessionId} enabled={nativeSession && connectionState === 'connected' && displayActive && documentVisible && !isSequenceRunning}
+          draft={draft} onSend={transmitCommand} onRepeatingChange={setRepeating}
+          onLoad={loadPreset} />
+        {nativeSession && commandIdentity && <Sequences identity={commandIdentity} sessionId={sessionId} capturePath={capturePath} sourceName={sessionName}
           enabled={connectionState === 'connected' && displayActive && documentVisible && sequenceReadySession === sessionId} blocked={isSending || isRepeating}
-          draft={{ payload: outgoing, mode: sendMode, lineEnding: sendLineEnding }} observerRef={sequenceObserverRef} stopRef={stopSequenceRef} onSend={transmitCommand} onRunningChange={setSequenceRunning} />}
-        {nativeSession && commandIdentity && <LogRulesPanel identity={commandIdentity} sourceName={sessionName} enabled={nativeSession} />}
+          draft={draft} observerRef={sequenceObserverRef} stopRef={stopSequenceRef} onSend={transmitCommand} onRunningChange={setSequenceRunning} />}
+        {nativeSession && commandIdentity && <LogRules identity={commandIdentity} sourceName={sessionName} enabled={nativeSession} />}
       </article>
 
       {showClearConfirm && <div className="sd-inline-confirm" role="alertdialog" aria-label="Confirm clear display"><div><AlertTriangle size={18} /><p><strong>Clear this display?</strong><span>This only clears the visible panel. The session log is unaffected.</span></p></div><div><button className="sd-monitor-secondary" type="button" onClick={() => setShowClearConfirm(false)}>Cancel</button><button className="sd-monitor-danger-button" type="button" onClick={clear}>Clear</button></div></div>}

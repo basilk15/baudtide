@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { CommandRepeater, commandBytes, loadCommandPresets, saveCommandPresets, MAX_COMMAND_PRESETS, type SerialCommand } from '../../lib/serial/serialCommands';
+import { CommandRepeater, commandBytes, loadCommandPresets, saveCommandPresets, MAX_COMMAND_PRESETS, MAX_REPEAT_SENDS, type SerialCommand } from '../../lib/serial/serialCommands';
 import { ThemedSelect } from '../ui/ThemedSelect';
 import '../../styles/bench-tools.css';
 
@@ -19,6 +19,9 @@ export function CommandPresetsPanel({ stopRef, identity, sessionId, enabled, dra
   const [selectedId, setSelectedId] = useState('');
   const [name, setName] = useState('');
   const [interval, setInterval] = useState('1');
+  const [limited, setLimited] = useState(false);
+  const [count, setCount] = useState('10');
+  const [completed, setCompleted] = useState(0);
   const [repeating, setRepeating] = useState(false);
   const [status, setStatus] = useState('');
   const [readable, setReadable] = useState(true);
@@ -62,11 +65,21 @@ export function CommandPresetsPanel({ stopRef, identity, sessionId, enabled, dra
       commandBytes(draft);
       const command: SerialCommand = { ...draft, id: 'repeat', name: 'Repeated command' };
       const intervalMs = Number(interval) * 1000;
-      setStatus(''); setRepeating(true); onRepeatingChangeRef.current(true);
+      const total = Number(count);
+      setStatus(''); setCompleted(0); setRepeating(true); onRepeatingChangeRef.current(true);
       repeater.current.start(() => onSend(command), intervalMs, (error) => {
         setRepeating(false); onRepeatingChangeRef.current(false);
         setStatus(`Repeat stopped: ${error instanceof Error ? error.message : 'send failed'}`);
-      });
+      }, limited ? {
+        total,
+        onProgress: (sent) => {
+          setCompleted(sent);
+          if (sent === total) {
+            stop();
+            setStatus(total === 1 ? 'Completed one send.' : `Completed ${total} sends.`);
+          }
+        },
+      } : undefined);
     } catch (error) { stop(); setStatus(error instanceof Error ? error.message : 'Could not start repeating.'); }
   };
   return <div className="bt-command-tools" aria-label="Command presets and repeat sending">
@@ -82,9 +95,16 @@ export function CommandPresetsPanel({ stopRef, identity, sessionId, enabled, dra
     </details>
     <div className={`bt-command-repeat${repeating ? ' is-running' : ''}`}>
       <label>Repeat every<input type="number" min="0.1" max="3600" step="0.1" value={interval} onChange={(event) => setInterval(event.target.value)} disabled={repeating} /> seconds</label>
+      <div className="bt-repeat-limit">
+        <label><input type="checkbox" checked={limited} disabled={repeating} onChange={(event) => setLimited(event.target.checked)} />Limit sends</label>
+        {limited && <input type="number" aria-label="Total sends" min="1" max={MAX_REPEAT_SENDS} step="1" disabled={repeating}
+          value={count} onChange={(event) => setCount(event.target.value)} />}
+      </div>
       {repeating ? <button type="button" className="bt-repeat-stop" onClick={() => { stop(); setStatus('Repeat stopped.'); }}>Stop repeating</button>
         : <button type="button" onClick={start} disabled={!enabled || !draft.payload.trim()}>Start repeating</button>}
-      <span>{repeating ? 'Sending the fixed command. Stop remains available during a write.' : 'Stops on disconnect, send error, or hiding this terminal. Never starts automatically.'}</span>
+      <span>{repeating
+        ? limited ? `${completed} of ${Number(count)} sent · Stop cancels remaining sends.` : 'Sending the fixed command. Stop remains available during a write.'
+        : limited ? 'Includes the first send. Stops on error, disconnect or hiding this terminal.' : 'Stops on disconnect, send error, or hiding this terminal. Never starts automatically.'}</span>
     </div>
     {status && <p role="status">{status}</p>}
   </div>;
