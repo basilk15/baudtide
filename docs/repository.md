@@ -1,5 +1,18 @@
 # Repository guide
 
+## Build from source
+
+Install **Node.js 22.13+** and **Rust** with `rustfmt` and `clippy`. On Ubuntu or Debian, install `libudev-dev` as well.
+
+```bash
+git clone https://github.com/basilk15/baudtide.git
+cd baudtide
+npm ci
+npm run electron
+```
+
+The launcher builds the Rust backend and starts the Electron app. Use `npm run dev` for a browser preview without serial access. To try a simulated device on Linux, run `npm run simulate:serial` in another terminal and connect the desktop app to the printed PTY at 115200 baud.
+
 ## Source organization
 
 `src/App.tsx` coordinates the app and `src/main.tsx` loads the global styles. Keep global stylesheet imports in their existing order: the theme and workbench layers intentionally override earlier styles.
@@ -36,6 +49,7 @@ Run commands from the repository root:
 | `npm run dev` | Browser preview without native serial access |
 | `npm test` | Frontend, Electron-service, and Rust regression tests |
 | `npm run check` | Formatting, Clippy, type checking, and production build |
+| `npm run audit:prod` | Audit production dependencies |
 | `npm run test:telemetry` | Focused parser, chart, fixture, and decoder checks |
 | `npm run simulate:serial -- 2` | PTY simulator emitting anonymous numeric columns |
 | `npm run simulate:formats -- --help` | Options for the supported-format simulator |
