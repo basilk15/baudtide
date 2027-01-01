@@ -173,6 +173,14 @@ export type SavedLogContent = {
   path: string;
   text: string;
   truncated: boolean;
+  /** Zero-based page and half-open byte range, absent on older sidecars. */
+  preview?: {
+    page: number;
+    pageSize: number;
+    totalBytes: number;
+    startByte: number;
+    endByte: number;
+  };
 };
 
 export type CaptureReceiveTiming = Readonly<{ endOffset: number; timestampMs: number }>;
@@ -318,9 +326,9 @@ export async function cancelNativeSavedLogSearch(searchId: string) {
   return invokeDesktop<void>('cancel_saved_log_search', { searchId });
 }
 
-export async function readNativeSavedLog(path: string) {
+export async function readNativeSavedLog(path: string, offset = 0) {
   ensureNativeRuntime();
-  return invokeDesktop<SavedLogContent>('read_saved_log', { path });
+  return invokeDesktop<SavedLogContent>('read_saved_log', { path, offset });
 }
 
 /** Reads a larger, still bounded capture window for telemetry replay. */

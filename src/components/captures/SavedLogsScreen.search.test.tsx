@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SavedLog, SavedLogSearchResponse } from '../../lib/serial/serial';
+import type { SavedLog, SavedLogContent, SavedLogSearchResponse } from '../../lib/serial/serial';
 import { SavedLogsScreen } from './SavedLogsScreen';
 
 const api = vi.hoisted(() => ({
@@ -38,6 +38,15 @@ const imported: SavedLog = {
 const active: SavedLog = { ...capture, state: 'capturing' };
 const completed: SavedLog = { ...capture, state: 'disconnected' };
 const otherActive: SavedLog = { ...active, path: '/logs/sensor.log', fileName: 'sensor.log', sessionName: 'Sensor' };
+
+function previewPage(page: number, text: string): SavedLogContent {
+  const pageSize = 1_000_000;
+  const totalBytes = 2_400_000;
+  return {
+    path: capture.path, text, truncated: true,
+    preview: { page, pageSize, totalBytes, startByte: Math.max(0, page * pageSize - 255), endByte: Math.min(totalBytes, (page + 1) * pageSize) },
+  };
+}
 
 function matches(logs: SavedLog[], fullSearch: boolean): SavedLogSearchResponse {
   return {
@@ -104,11 +113,11 @@ describe('saved log search freshness', () => {
     expect(host.querySelector('[name="capture-search"]')).not.toBeNull();
   });
 
-  async function enterBenchQuery(fullSearch = false) {
+  async function enterBenchQuery(fullSearch = false, term = 'Bench') {
     const input = host.querySelector<HTMLInputElement>('[name="capture-search"]')!;
     const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
     await act(async () => {
-      setValue.call(input, 'Bench');
+      setValue.call(input, term);
       input.dispatchEvent(new Event('input', { bubbles: true }));
       if (fullSearch) host.querySelector<HTMLInputElement>('.sd-saved-logs-search-scope input')!.click();
     });
@@ -234,6 +243,71 @@ describe('saved log search freshness', () => {
     expect(host.querySelector('.bt-preview-find')).toBeNull();
     expect(host.querySelector('.sd-log-preview pre')?.textContent).toContain('not received any bytes');
     expect(document.activeElement?.getAttribute('aria-label')).toBe('Close preview');
+  });
+
+  it('opens the page containing a complete UTF-8 search hit and carries local find settings between pages', async () => {
+    const found = matches([capture], true);
+    found.results[0].contentMatchCount = 2;
+    found.results[0].contentMatches = [{ source: 'content', byteOffset: 999_998 }];
+    api.list.mockResolvedValue([capture]);
+    api.search.mockResolvedValue(found);
+    api.read.mockResolvedValueOnce(previewPage(1, '🌡A\n🌡A'))
+      .mockResolvedValueOnce(previewPage(2, '🌡a\r\n🌡A'))
+      .mockResolvedValueOnce(previewPage(0, 'boot'));
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    await render();
+    await enterBenchQuery(true, '🌡A');
+    await act(async () => button('Preview').click());
+    expect(api.read).toHaveBeenCalledWith(capture.path, 1_000_002);
+    const dialog = host.querySelector('.sd-log-preview')!;
+    const click = (label: string) => act(async () => dialog.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click());
+    const page = dialog.querySelector<HTMLInputElement>('.bt-preview-pages input')!;
+    expect(page.value).toBe('2');
+    await click('Match case');
+    await click('Next match');
+    expect(dialog.querySelector('[role="status"]')?.textContent).toBe('Page line 2 · 2 of 2');
+    await click('Next page');
+    expect(api.read).toHaveBeenLastCalledWith(capture.path, 2_000_000);
+    expect(page.value).toBe('3');
+    expect(dialog.querySelector('[role="status"]')?.textContent).toBe('Page line 2 · 1 of 1');
+    await click('Next page');
+    expect(api.read).toHaveBeenCalledTimes(2);
+    await act(async () => button('Copy page').click());
+    expect(writeText).toHaveBeenCalledWith('🌡a\r\n🌡A');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(page, '1');
+      page.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => button('Go').click());
+    expect(api.read).toHaveBeenLastCalledWith(capture.path, 0);
+    expect(dialog.querySelector('pre')?.textContent).toBe('boot');
+    expect(dialog.querySelector('[role="status"]')?.textContent).toBe('No matches on this page');
+    expect(api.search).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the current page on failure and ignores a pending read after closing and reopening', async () => {
+    let finish!: (result: SavedLogContent) => void;
+    api.list.mockResolvedValue([capture]);
+    api.read.mockResolvedValueOnce(previewPage(0, 'boot'))
+      .mockRejectedValueOnce(new Error('unavailable'))
+      .mockReturnValueOnce(new Promise<SavedLogContent>(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({ path: capture.path, text: 'new capture', truncated: false });
+    await render();
+    await act(async () => button('Preview').click());
+    const last = host.querySelector<HTMLButtonElement>('[aria-label="Last page"]')!;
+    await act(async () => last.click());
+    expect(host.querySelector('.sd-log-preview [role="alert"]')?.textContent).toContain('try again');
+    expect(host.querySelector('.sd-log-preview pre')?.textContent).toBe('boot');
+    await act(async () => last.click());
+    expect(host.querySelector('.sd-log-preview [role="alert"]')).toBeNull();
+    await act(async () => last.click());
+    expect(api.read).toHaveBeenCalledTimes(3);
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close preview"]')!.click());
+    await act(async () => button('Preview').click());
+    await act(async () => finish(previewPage(2, 'late result')));
+    expect(host.querySelector('.sd-log-preview pre')?.textContent).toBe('new capture');
+    expect(host.querySelector('.bt-preview-pages')).toBeNull();
   });
 
   it('reruns an unchanged quick search on Refresh', async () => {

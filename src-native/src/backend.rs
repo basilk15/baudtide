@@ -4,7 +4,7 @@ use std::{
     collections::{hash_map::DefaultHasher, BTreeMap, BTreeSet, HashMap, HashSet},
     fs::{create_dir_all, read_dir, File, OpenOptions},
     hash::{Hash, Hasher},
-    io::{self, BufReader, BufWriter, Read, Write},
+    io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write},
     net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket},
     path::{Path, PathBuf},
     sync::{
@@ -635,6 +635,17 @@ struct SavedLogContent {
     path: String,
     text: String,
     truncated: bool,
+    preview: PreviewRange,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviewRange {
+    page: u64,
+    page_size: u64,
+    total_bytes: u64,
+    start_byte: u64,
+    end_byte: u64,
 }
 
 #[derive(Serialize)]
@@ -1439,23 +1450,66 @@ fn cancel_saved_log_search(state: State<'_, SerialState>, search_id: String) -> 
     Ok(())
 }
 
-fn read_saved_log(app: AppHandle, path: String) -> CommandResult<SavedLogContent> {
+const PREVIEW_PAGE_SIZE: u64 = 1_000_000;
+
+// Only move a cut if it splits a valid character or CRLF. Arbitrary binary
+// data still goes through the same lossy decoder as a single-page capture.
+fn preview_cut(bytes: &[u8], cut: usize, start: bool) -> usize {
+    if cut == 0 || cut == bytes.len() {
+        return cut;
+    }
+    if bytes[cut - 1..=cut] == *b"\r\n" {
+        return if start { cut - 1 } else { cut + 1 };
+    }
+    if bytes[cut] & 0xc0 == 0x80 {
+        for from in cut.saturating_sub(3)..cut {
+            for to in cut + 1..=bytes.len().min(from + 4) {
+                if let Ok(s) = std::str::from_utf8(&bytes[from..to]) {
+                    if s.chars().count() == 1 {
+                        return if start { from } else { to };
+                    }
+                }
+            }
+        }
+    }
+    cut
+}
+
+fn read_saved_log(app: AppHandle, path: String, offset: u64) -> CommandResult<SavedLogContent> {
     let path = resolve_saved_log_path(&app, &path)?;
-    const PREVIEW_LIMIT: u64 = 1_000_000;
-    let metadata = path
-        .metadata()
-        .map_err(|error| format!("Could not inspect the saved log: {error}"))?;
-    let file =
+    let mut file =
         File::open(&path).map_err(|error| format!("Could not open the saved log: {error}"))?;
-    let mut bytes = Vec::with_capacity(metadata.len().min(PREVIEW_LIMIT) as usize);
-    file.take(PREVIEW_LIMIT)
-        .read_to_end(&mut bytes)
+    let total_bytes = file
+        .metadata()
+        .map_err(|error| format!("Could not inspect the saved log: {error}"))?
+        .len();
+    // Search results and active captures can change between reads. Clamp
+    // stale offsets and read only up to the size observed on this handle.
+    let page = offset.min(total_bytes.saturating_sub(1)) / PREVIEW_PAGE_SIZE;
+    let base = page * PREVIEW_PAGE_SIZE;
+    // The last byte of any library hit identifies a page containing the
+    // entire hit, even when the term starts on the preceding page.
+    let start = base.saturating_sub(SEARCH_QUERY_BYTE_LIMIT as u64 - 1);
+    let end = (base + PREVIEW_PAGE_SIZE).min(total_bytes);
+    let read_start = start.saturating_sub(3);
+    let read_end = (end + 3).min(total_bytes);
+    let mut bytes = vec![0; (read_end - read_start) as usize];
+    file.seek(SeekFrom::Start(read_start))
+        .and_then(|_| file.read_exact(&mut bytes))
         .map_err(|error| format!("Could not read the saved log: {error}"))?;
+    let from = preview_cut(&bytes, (start - read_start) as usize, true);
+    let to = preview_cut(&bytes, (end - read_start) as usize, false);
     Ok(SavedLogContent {
         path: path.display().to_string(),
-        text: String::from_utf8(bytes)
-            .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()),
-        truncated: metadata.len() > PREVIEW_LIMIT,
+        text: String::from_utf8_lossy(&bytes[from..to]).into_owned(),
+        truncated: total_bytes > PREVIEW_PAGE_SIZE,
+        preview: PreviewRange {
+            page,
+            page_size: PREVIEW_PAGE_SIZE,
+            total_bytes,
+            start_byte: read_start + from as u64,
+            end_byte: read_start + to as u64,
+        },
     })
 }
 
@@ -8601,6 +8655,7 @@ fn dispatch_sidecar_request(
         "read_saved_log" => serialize_command_result(read_saved_log(
             app,
             required_protocol_param(&params, "path")?,
+            optional_protocol_param(&params, "offset")?.unwrap_or(0),
         )),
         "read_saved_log_telemetry" => serialize_command_result(read_saved_log_telemetry(
             app,
@@ -8931,6 +8986,64 @@ mod sidecar_protocol_tests {
     use super::*;
 
     #[test]
+    fn preview_pages_preserve_cross_page_hits_and_clamp_after_truncation() {
+        let root = temporary_export_directory("preview-pages");
+        let app = AppHandle::new(root.clone());
+        let state = SerialState::default();
+        let logs = log_directory(&app).unwrap();
+        std::fs::create_dir_all(&logs).unwrap();
+        let path = logs.join("board.log");
+        let boundary = PREVIEW_PAGE_SIZE as usize;
+        let mut data = vec![b'x'; 2 * boundary];
+        data[boundary - 255..=boundary].fill(b'a');
+        data[2 * boundary - 1] = b'\r';
+        data.extend_from_slice(b"\nend");
+        std::fs::write(&path, &data).unwrap();
+        let read = |params| dispatch_sidecar_request(app.clone(), &state, "read_saved_log", params);
+        let first = read(serde_json::json!({"path": path})).unwrap();
+        assert_eq!(first["preview"]["page"], 0);
+        assert_eq!(first["preview"]["endByte"], boundary);
+        assert_eq!(first["text"].as_str().unwrap().len(), boundary);
+        assert_eq!(first["truncated"], true);
+        let next = read(serde_json::json!({"path": path, "offset": boundary})).unwrap();
+        assert_eq!(next["preview"]["page"], 1);
+        assert_eq!(next["preview"]["startByte"], boundary - 255);
+        assert_eq!(next["preview"]["endByte"], 2 * boundary + 1);
+        assert_eq!(next["preview"]["totalBytes"], data.len());
+        assert!(next["text"].as_str().unwrap().starts_with(&"a".repeat(256)));
+        assert!(next["text"].as_str().unwrap().ends_with("\r\n"));
+        let tail = read(serde_json::json!({"path": path, "offset": u64::MAX})).unwrap();
+        assert_eq!(tail["preview"]["page"], 2);
+        assert!(tail["text"].as_str().unwrap().ends_with("\r\nend"));
+        assert_eq!(std::fs::read(&path).unwrap(), data);
+        std::fs::write(&path, []).unwrap();
+        let empty = read(serde_json::json!({"path": path, "offset": boundary})).unwrap();
+        assert_eq!(empty["preview"]["page"], 0);
+        assert_eq!(empty["truncated"], false);
+        assert_eq!(empty["text"], "");
+        assert!(read(serde_json::json!({"path": path, "offset": -1})).is_err());
+        let outside = root.join("outside.log");
+        std::fs::write(&outside, b"outside").unwrap();
+        assert!(read(serde_json::json!({"path": outside, "offset": boundary})).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn preview_cuts_keep_valid_utf8_and_crlf_intact_even_next_to_binary_data() {
+        for token in ["é", "電", "🌡", "\r\n"] {
+            let mut bytes = vec![0xff];
+            bytes.extend_from_slice(token.as_bytes());
+            bytes.push(0xff);
+            for cut in 2..bytes.len() - 1 {
+                assert_eq!(preview_cut(&bytes, cut, true), 1);
+                assert_eq!(preview_cut(&bytes, cut, false), bytes.len() - 1);
+            }
+            assert_eq!(preview_cut(&bytes, 1, true), 1);
+        }
+        assert_eq!(preview_cut(&[0xff, 0x80, 0x80], 1, true), 1);
+    }
+
+    #[test]
     fn former_capture_folder_remains_managed_after_changing_preferences() {
         let root = temporary_export_directory("former-capture-folder")
             .canonicalize()
@@ -8980,7 +9093,7 @@ mod sidecar_protocol_tests {
         assert_eq!(logs.len(), 1);
         assert_eq!(logs[0].session_id.as_deref(), Some(info.id.as_str()));
         assert_eq!(
-            read_saved_log(app.clone(), source.clone()).unwrap().text,
+            read_saved_log(app.clone(), source.clone(), 0).unwrap().text,
             "board\n"
         );
         assert_eq!(capture_library_usage(&app).unwrap(), 30);

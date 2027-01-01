@@ -472,6 +472,54 @@
 .sd-log-preview .bt-preview-field input:focus-visible { outline: none; }
 .sd-log-preview footer > div { flex-wrap: wrap; }
 
+.bt-preview-pages,
+.bt-preview-pages form,
+.bt-preview-pages label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+.bt-preview-pages {
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin: var(--space-sm) var(--space-md) 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink-soft);
+}
+.bt-preview-pages > span { color: var(--color-ink-muted); }
+.bt-preview-pages label { margin-inline: var(--space-xs); }
+.bt-preview-pages :is(button, input) {
+  height: 34px;
+  padding: 0;
+  color: var(--color-ink);
+  background: var(--color-app);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+}
+.sd-log-preview .bt-preview-pages input {
+  appearance: textfield;
+  width: 6ch;
+  padding-inline: 2px;
+  text-align: center;
+}
+.bt-preview-pages input::-webkit-inner-spin-button { appearance: none; }
+.bt-preview-pages input:focus-visible { outline: 2px solid var(--color-focus); }
+.bt-preview-pages button {
+  min-width: 34px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: var(--color-ink-soft);
+}
+.bt-preview-pages button[aria-disabled="true"] { opacity: .45; cursor: default; }
+.bt-preview-pages button[aria-disabled="false"]:hover { background: var(--color-surface-raised); }
+.bt-preview-pages button[type="submit"] { background: var(--color-accent); color: var(--color-on-accent); }
+.bt-preview-error {
+  margin: var(--space-xs) var(--space-md) 0;
+  color: var(--color-danger);
+}
+
 @media (max-width: 640px) {
   .sd-log-preview-backdrop:has(.sd-log-preview) { padding: var(--space-xs); }
   .sd-log-preview header, .sd-log-preview footer { padding: var(--space-xs) var(--space-sm); gap: var(--space-xs); }
@@ -484,4 +532,13 @@
   .bt-preview-find [role="status"] { flex: 1; margin-left: 0; }
   .sd-log-preview .bt-preview-find button { width: 44px; height: 44px; }
   .sd-log-preview footer > div > button { flex: 1 1 auto; }
+  .bt-preview-pages { margin: var(--space-xs) var(--space-sm) 0; }
+  .bt-preview-pages form { width: 100%; justify-content: space-between; }
+  .bt-preview-pages label { margin: 0; }
+  .bt-preview-pages :is(input, button) { height: 40px; }
+  .bt-preview-pages input { font-size: var(--text-sm); }
+  .bt-preview-pages button { flex: 1; max-width: 44px; }
+}
+@media (max-width: 390px) {
+  .bt-preview-pages form:has([type="submit"]) button:is(:first-child, :last-child) { display: none; }
 }

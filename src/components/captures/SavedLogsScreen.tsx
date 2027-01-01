@@ -483,13 +483,16 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
     setNotebookQuery('');
   };
 
-  const openLog = useCallback(async (log: SavedLog, trigger: HTMLButtonElement, initialQuery: string) => {
+  const openLog = useCallback(async (log: SavedLog, trigger: HTMLButtonElement, initialQuery: string, matchStart?: number) => {
     if (deletedLogPaths.current.has(log.path) || openingInFlight.current.has(log.path)) return;
     openingInFlight.current.add(log.path);
     setOpeningPaths((current) => new Set(current).add(log.path));
     const requestSequence = ++previewSequence.current;
     try {
-      const content = await readNativeSavedLog(log.path);
+      // A hit spanning a page boundary is complete on the page with its last byte.
+      const offset = initialQuery && matchStart != null
+        ? matchStart + new TextEncoder().encode(initialQuery).length - 1 : 0;
+      const content = await readNativeSavedLog(log.path, offset);
       if (requestSequence === previewSequence.current && !deletedLogPaths.current.has(log.path)) {
         setSelected({ log: { ...log, ...content }, initialQuery, trigger });
         setError('');
@@ -743,8 +746,11 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
           editing={editingOrganizationPath === log.path} actions={rowActions} />)}
       </div> : <section className="sd-saved-logs-empty"><div><FolderOpen size={26} /></div><h2>{logs.length ? searchedLogs.length ? 'No logs match that organization.' : 'No logs match that search.' : 'No saved captures yet.'}</h2><p>{logs.length ? searchedLogs.length ? 'Adjust the state, favorites, or tag filters, or reset organization to show all matching captures.' : 'Clear or adjust the search to see your local capture library.' : 'Start a serial session or explore an example capture without connecting a device.'}</p>{logs.length ? searchedLogs.length ? <button className="sd-secondary-button" type="button" onClick={resetOrganization}>Reset organization</button> : <button className="sd-secondary-button" type="button" onClick={() => setQuery('')}>Clear search</button> : <nav className="bt-bundle-empty-actions" aria-label="Get started"><button className="sd-primary-button" type="button" onClick={onRequestConnection}><Radio size={16} /> Start monitoring</button><button className="sd-secondary-button" type="button" disabled={bundleBusy} onClick={(event) => { examplesTrigger.current = event.currentTarget; setExamplesVisible(true); }}>Try example capture</button></nav>}</section>}
 
-    {selected && <LogPreview key={selected.log.path} log={selected.log} size={formatBytes(selected.log.sizeBytes)}
+    {selected && <LogPreview key={selected.log.path} log={selected.log}
+      size={formatBytes(selected.log.preview?.totalBytes ?? selected.log.sizeBytes)}
       initialQuery={selected.initialQuery} copy={copy}
+      onPage={content => setSelected(current => current === selected
+        ? { ...current, log: { ...current.log, ...content } } : current)}
       onClose={() => {
         setSelected(null);
         (selected.trigger.isConnected ? selected.trigger : refreshButton.current)?.focus();
@@ -757,7 +763,7 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
 }
 
 type LogRowActions = Pick<SavedLogsScreenProps, 'onReconnectWithSettings' | 'onOpenInVisualize'> & {
-  openLog: (log: SavedLog, trigger: HTMLButtonElement, initialQuery: string) => void;
+  openLog: (log: SavedLog, trigger: HTMLButtonElement, initialQuery: string, matchStart?: number) => void;
   saveCopy: (log: SavedLog) => void;
   reviewBundle: (log: SavedLog) => void;
   requestDeletion: (log: SavedLog, trigger: HTMLButtonElement) => void;
@@ -813,7 +819,10 @@ const SavedLogRow = memo(function SavedLogRow({ log, searchQuery, searchResult, 
     </div>
     <div className="sd-saved-log-actions">
       {reconnectDefaults && <button className="sd-secondary-button sd-saved-log-reconnect" type="button" onClick={() => onReconnectWithSettings(reconnectDefaults)} title="Open reconnect setup with this capture's saved settings; no device is opened yet." aria-label={`Reconnect ${log.sessionName} with saved settings. Opens setup and does not open a device yet.`}><Radio size={15} /> Reconnect setup</button>}<button className="sd-secondary-button sd-saved-log-visualize" type="button" onClick={() => onOpenInVisualize(log)} disabled={isDeleting}><FileText size={15} /> Open in Visualize</button>
-      <button className="sd-secondary-button" type="button" onClick={event => void openLog(log, event.currentTarget, searchResult?.contentMatchCount ? searchQuery : '')} disabled={isOpening || isDeleting}>{isOpening ? <LoaderCircle className="sd-spin" size={15} /> : <FileText size={15} />} Preview</button>
+      <button className="sd-secondary-button" type="button" disabled={isOpening || isDeleting}
+        onClick={event => void openLog(log, event.currentTarget, searchResult?.contentMatchCount ? searchQuery : '', firstContentMatch?.byteOffset)}>
+        {isOpening ? <LoaderCircle className="sd-spin" size={15} /> : <FileText size={15} />} Preview
+      </button>
       <button className="sd-secondary-button" type="button" onClick={() => void saveCopy(log)} disabled={isSaving || isDeleting}>{isSaving ? <LoaderCircle className="sd-spin" size={15} /> : <Save size={15} />} Save copy</button>
       <button className="sd-secondary-button" type="button" onClick={() => void reviewBundle(log)} disabled={isActive || isBusy || bundleBusy} title={isActive ? 'Disconnect before exporting a bundle' : 'Review capture bundle'}><Archive size={15} /> Export bundle</button>
       <button className="sd-saved-log-delete" type="button" onClick={(event) => requestDeletion(log, event.currentTarget)} disabled={isActive || isBusy || bundleBusy} title={isActive ? 'Disconnect this active session before deleting its capture' : isBusy ? 'Wait for the current log operation to finish' : 'Delete saved log'} aria-label={`Delete ${log.fileName}`}><Trash2 size={15} /> Delete</button>
