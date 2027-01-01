@@ -144,6 +144,98 @@ describe('saved log search freshness', () => {
     expect(host.querySelector('.sd-log-preview-note')).not.toBeNull();
   });
 
+  it('opens on a content hit, navigates in both directions and keeps the library search intact', async () => {
+    const text = 'x'.repeat(8192) + '\r\nBENCH 1\rbench 2\nBench 3';
+    const found = matches([capture], true);
+    found.results[0].contentMatchCount = 3;
+    api.list.mockResolvedValue([capture]);
+    api.search.mockResolvedValue(found);
+    api.read.mockResolvedValue({ path: capture.path, text, truncated: false });
+    await render();
+    await enterBenchQuery(true);
+    const trigger = button('Preview');
+    await act(async () => trigger.click());
+    const dialog = host.querySelector('.sd-log-preview')!;
+    const input = dialog.querySelector('input')!;
+    const status = dialog.querySelector('[role="status"]')!;
+    const key = (key: string, options: KeyboardEventInit = {}) => act(async () => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }));
+    });
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe('Bench');
+    expect(dialog.querySelector('mark')?.textContent).toBe('BENCH');
+    expect(status.textContent).toBe('Line 2 · 1 of 3');
+    await key('Enter', { shiftKey: true });
+    expect(status.textContent).toBe('Line 4 · 3 of 3');
+    await key('Enter');
+    expect(status.textContent).toBe('Line 2 · 1 of 3');
+    await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Next match"]')!.click());
+    expect(status.textContent).toBe('Line 3 · 2 of 3');
+    await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Match case"]')!.click());
+    expect(status.textContent).toBe('Line 4 · 1 of 1');
+    expect(dialog.querySelector('pre')!.textContent).toBe(text);
+    const last = button('Copy preview');
+    last.focus();
+    await key('Tab');
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Close preview');
+    await key('f', { ctrlKey: true });
+    expect(document.activeElement).toBe(input);
+    expect(input.selectionEnd).toBe(5);
+    await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Clear preview search"]')!.click());
+    expect(input.value).toBe('');
+    expect(dialog.querySelector('mark')).toBeNull();
+    await key('Escape');
+    expect(host.querySelector('.sd-log-preview')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(host.querySelector<HTMLInputElement>('[name="capture-search"]')!.value).toBe('Bench');
+    expect(api.search).toHaveBeenCalledTimes(1);
+    expect(api.read).toHaveBeenCalledTimes(1);
+  });
+
+  it('limits find to the loaded preview and copies unmodified text even with a dense query', async () => {
+    const text = 'a'.repeat(100_000) + '\r\n🌡️';
+    const found = matches([capture], true);
+    found.results[0].contentMatchCount = 1;
+    api.list.mockResolvedValue([capture]);
+    api.search.mockResolvedValue(found);
+    api.read.mockResolvedValue({ path: capture.path, text, truncated: true });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    await render();
+    await enterBenchQuery(true);
+    await act(async () => button('Preview').click());
+    const dialog = host.querySelector('.sd-log-preview')!;
+    expect(dialog.querySelector('[role="status"]')?.textContent).toBe('No matches in preview');
+    expect(dialog.querySelector<HTMLButtonElement>('[aria-label="Next match"]')!.disabled).toBe(true);
+    const input = dialog.querySelector('input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'a');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => dialog.querySelector<HTMLButtonElement>('[aria-label="Previous match"]')!.click());
+    expect(dialog.querySelector('[role="status"]')?.textContent).toBe('Line 1 · 100000 of 100000');
+    expect(dialog.querySelectorAll('mark')).toHaveLength(1);
+    await act(async () => button('Copy preview').click());
+    expect(writeText).toHaveBeenCalledWith(text);
+    expect(api.search).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts blank for metadata-only matches and hides find for empty captures', async () => {
+    api.list.mockResolvedValue([capture]);
+    api.search.mockResolvedValue(matches([capture], false));
+    api.read.mockResolvedValueOnce({ path: capture.path, text: 'OK', truncated: false })
+      .mockResolvedValueOnce({ path: capture.path, text: '', truncated: false });
+    await render();
+    await enterBenchQuery();
+    await act(async () => button('Preview').click());
+    expect(host.querySelector<HTMLInputElement>('.sd-log-preview input')!.value).toBe('');
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close preview"]')!.click());
+    await act(async () => button('Preview').click());
+    expect(host.querySelector('.bt-preview-find')).toBeNull();
+    expect(host.querySelector('.sd-log-preview pre')?.textContent).toContain('not received any bytes');
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Close preview');
+  });
+
   it('reruns an unchanged quick search on Refresh', async () => {
     api.list.mockResolvedValue([capture]);
     api.search.mockResolvedValue(matches([capture], false));

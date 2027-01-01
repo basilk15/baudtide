@@ -4,6 +4,7 @@ import { cancelNativeSavedLogSearch, deleteNativeSavedLog, listNativeSavedLogs, 
 import type { ConnectionDialogDefaults } from '../connection/ConnectionDialog';
 import { ThemedSelect, type ThemedSelectOption } from '../ui/ThemedSelect';
 import './saved-logs.css';
+import { LogPreview } from './LogPreview';
 import { inspectCaptureBundle, exportCaptureBundle, importCaptureBundle, pendingCaptureBundleImports, finishCaptureBundleImport, type PendingCaptureBundle } from '../../lib/serial/serial';
 import { loadCaptureMarkers, type PortableCaptureNote } from '../../lib/captures/captureEvents';
 import { restoreCaptureBundleMetadata } from '../../lib/captures/captureBundleRecovery';
@@ -142,7 +143,11 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
   const [isLoading, setLoading] = useState(nativeEnabled);
   const [isRefreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
-  const [selected, setSelected] = useState<(SavedLog & SavedLogContent) | null>(null);
+  const [selected, setSelected] = useState<{
+    log: SavedLog & SavedLogContent;
+    initialQuery: string;
+    trigger: HTMLButtonElement;
+  } | null>(null);
   const [openingPaths, setOpeningPaths] = useState<Set<string>>(() => new Set());
   const [savingPaths, setSavingPaths] = useState<Set<string>>(() => new Set());
   const [pendingDeletion, setPendingDeletion] = useState<SavedLog | null>(null);
@@ -478,7 +483,7 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
     setNotebookQuery('');
   };
 
-  const openLog = useCallback(async (log: SavedLog) => {
+  const openLog = useCallback(async (log: SavedLog, trigger: HTMLButtonElement, initialQuery: string) => {
     if (deletedLogPaths.current.has(log.path) || openingInFlight.current.has(log.path)) return;
     openingInFlight.current.add(log.path);
     setOpeningPaths((current) => new Set(current).add(log.path));
@@ -486,7 +491,7 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
     try {
       const content = await readNativeSavedLog(log.path);
       if (requestSequence === previewSequence.current && !deletedLogPaths.current.has(log.path)) {
-        setSelected({ ...log, ...content });
+        setSelected({ log: { ...log, ...content }, initialQuery, trigger });
         setError('');
       }
     } catch (reason) {
@@ -602,7 +607,7 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
         ...current,
         response: { ...current.response, results: current.response.results.filter((result) => result.log.path !== log.path) },
       });
-      setSelected((current) => current?.path === log.path ? null : current);
+      setSelected((current) => current?.log.path === log.path ? null : current);
       setPendingDeletion(null);
       setLibraryRevision((current) => current + 1);
       setNotice(`Deleted ${log.fileName}.`);
@@ -731,14 +736,20 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
     {isLoading || (isSearching && !activeSearchResponse) ? <div className="sd-saved-logs-loading"><LoaderCircle className="sd-spin" size={21} /> {isLoading ? 'Loading local captures…' : fullSearch ? 'Searching and refreshing the local text index…' : 'Searching local captures…'}</div>
       : organizedLogs.length ? <div className="sd-saved-log-list" role="list">
         {organizedLogs.map((log) => <SavedLogRow key={log.path} log={log}
-          searchResult={searchResultsByPath.get(log.path)} isActive={isActiveCapture(log)}
+          searchQuery={activeSearch?.query ?? ''} searchResult={searchResultsByPath.get(log.path)} isActive={isActiveCapture(log)}
           isOpening={openingPaths.has(log.path)} isSaving={savingPaths.has(log.path)} isDeleting={isDeleting === log.path}
           bundleBusy={bundleBusy} notebook={notebooks[log.path]} notebookUnavailable={notebookUnavailable}
           organization={organization[log.path]} organizationUnavailable={organizationUnavailable}
           editing={editingOrganizationPath === log.path} actions={rowActions} />)}
       </div> : <section className="sd-saved-logs-empty"><div><FolderOpen size={26} /></div><h2>{logs.length ? searchedLogs.length ? 'No logs match that organization.' : 'No logs match that search.' : 'No saved captures yet.'}</h2><p>{logs.length ? searchedLogs.length ? 'Adjust the state, favorites, or tag filters, or reset organization to show all matching captures.' : 'Clear or adjust the search to see your local capture library.' : 'Start a serial session or explore an example capture without connecting a device.'}</p>{logs.length ? searchedLogs.length ? <button className="sd-secondary-button" type="button" onClick={resetOrganization}>Reset organization</button> : <button className="sd-secondary-button" type="button" onClick={() => setQuery('')}>Clear search</button> : <nav className="bt-bundle-empty-actions" aria-label="Get started"><button className="sd-primary-button" type="button" onClick={onRequestConnection}><Radio size={16} /> Start monitoring</button><button className="sd-secondary-button" type="button" disabled={bundleBusy} onClick={(event) => { examplesTrigger.current = event.currentTarget; setExamplesVisible(true); }}>Try example capture</button></nav>}</section>}
 
-    {selected && <div className="sd-log-preview-backdrop" role="presentation" onMouseDown={() => setSelected(null)}><section className="sd-log-preview" role="dialog" aria-modal="true" aria-label={`${selected.sessionName} log preview`} onMouseDown={(event) => event.stopPropagation()}><header><div><p>RAW LOG PREVIEW</p><h2>{selected.sessionName}</h2><span>{selected.port ?? selected.fileName} · {formatBytes(selected.sizeBytes)}</span></div><button type="button" className="sd-saved-log-copy" aria-label="Close preview" onClick={() => setSelected(null)}><X size={18} /></button></header>{selected.truncated && <div className="sd-log-preview-note"><AlertTriangle size={15} /> Showing the first 1 MB for a responsive preview. The full raw capture remains at the file path below.</div>}<LogPreviewText text={selected.text} /><footer><code>{selected.path}</code><div><button className="sd-secondary-button" type="button" onClick={() => void copy(selected.path, 'Log file path copied.')}><FolderOpen size={15} /> Copy path</button><button className="sd-secondary-button" type="button" onClick={() => { onOpenInVisualize(selected); setSelected(null); }}><FileText size={15} /> Open in Visualize</button><button className="sd-primary-button" type="button" onClick={() => void copy(selected.text, 'Preview text copied.')}><Copy size={15} /> Copy preview</button></div></footer></section></div>}
+    {selected && <LogPreview key={selected.log.path} log={selected.log} size={formatBytes(selected.log.sizeBytes)}
+      initialQuery={selected.initialQuery} copy={copy}
+      onClose={() => {
+        setSelected(null);
+        (selected.trigger.isConnected ? selected.trigger : refreshButton.current)?.focus();
+      }}
+      onVisualize={() => { onOpenInVisualize(selected.log); setSelected(null); }} />}
     {pendingDeletion && <div className="sd-log-preview-backdrop" role="presentation" onMouseDown={() => !deleteInFlight.current && setPendingDeletion(null)}><section ref={deleteDialog} className="sd-log-delete-confirm" role="alertdialog" aria-modal="true" aria-labelledby="delete-log-title" aria-describedby="delete-log-description" aria-busy={Boolean(isDeleting)} onMouseDown={(event) => event.stopPropagation()}><div className="sd-log-delete-icon"><AlertTriangle size={21} /></div><div><p>DELETE SAVED LOG</p><h2 id="delete-log-title">Delete {pendingDeletion.fileName}?</h2><span id="delete-log-description">This permanently removes the raw capture from BaudTide’s local log library. It cannot be undone.</span></div>{pendingDeletionIsActive && <div className="sd-log-delete-error" role="alert">This capture is recording now. Disconnect its serial session before deleting it.</div>}{deletionError && !pendingDeletionIsActive && <div className="sd-log-delete-error" role="alert">{deletionError}</div>}<div className="sd-log-delete-actions"><button ref={deleteCancelButton} className="sd-secondary-button" type="button" onClick={() => setPendingDeletion(null)} disabled={Boolean(isDeleting)}>Cancel</button><button className="sd-saved-log-delete" type="button" onClick={() => void deleteLog(pendingDeletion)} disabled={Boolean(isDeleting) || pendingDeletionIsActive}>{isDeleting ? <LoaderCircle className="sd-spin" size={15} /> : <Trash2 size={15} />} {isDeleting ? 'Deleting…' : 'Delete log'}</button></div></section></div>}
     {notice && <div className="sd-saved-logs-notice" role="status" aria-live="polite"><Check size={15} /> {notice}</div>}
     {bundleReview && <CaptureBundleReview captureName={bundleReview.log.sessionName} sizeBytes={bundleReview.log.sizeBytes} noteCount={bundleReview.notes.length} timing={bundleReview.timing} profiles={bundleReview.profiles} busy={bundleBusy} error={bundleError} onCancel={() => setBundleReview(null)} onExport={(id) => void exportBundle(id)} />}
@@ -746,7 +757,7 @@ export function SavedLogsScreen({ initiallyShowExamples = false, nativeEnabled, 
 }
 
 type LogRowActions = Pick<SavedLogsScreenProps, 'onReconnectWithSettings' | 'onOpenInVisualize'> & {
-  openLog: (log: SavedLog) => void;
+  openLog: (log: SavedLog, trigger: HTMLButtonElement, initialQuery: string) => void;
   saveCopy: (log: SavedLog) => void;
   reviewBundle: (log: SavedLog) => void;
   requestDeletion: (log: SavedLog, trigger: HTMLButtonElement) => void;
@@ -759,6 +770,7 @@ type LogRowActions = Pick<SavedLogsScreenProps, 'onReconnectWithSettings' | 'onO
 
 type LogRowProps = {
   log: SavedLog;
+  searchQuery: string;
   searchResult?: SavedLogSearchResult;
   isActive: boolean;
   isOpening: boolean;
@@ -773,7 +785,7 @@ type LogRowProps = {
   actions: LogRowActions;
 };
 
-const SavedLogRow = memo(function SavedLogRow({ log, searchResult, isActive, isOpening, isSaving, isDeleting,
+const SavedLogRow = memo(function SavedLogRow({ log, searchQuery, searchResult, isActive, isOpening, isSaving, isDeleting,
   bundleBusy, notebook, notebookUnavailable, organization, organizationUnavailable, editing, actions }: LogRowProps) {
   const { openLog, saveCopy, copy, requestDeletion, reviewBundle, onReconnectWithSettings, onOpenInVisualize } = actions;
   const firstContentMatch = searchResult?.contentMatches[0];
@@ -801,7 +813,7 @@ const SavedLogRow = memo(function SavedLogRow({ log, searchResult, isActive, isO
     </div>
     <div className="sd-saved-log-actions">
       {reconnectDefaults && <button className="sd-secondary-button sd-saved-log-reconnect" type="button" onClick={() => onReconnectWithSettings(reconnectDefaults)} title="Open reconnect setup with this capture's saved settings; no device is opened yet." aria-label={`Reconnect ${log.sessionName} with saved settings. Opens setup and does not open a device yet.`}><Radio size={15} /> Reconnect setup</button>}<button className="sd-secondary-button sd-saved-log-visualize" type="button" onClick={() => onOpenInVisualize(log)} disabled={isDeleting}><FileText size={15} /> Open in Visualize</button>
-      <button className="sd-secondary-button" type="button" onClick={() => void openLog(log)} disabled={isOpening || isDeleting}>{isOpening ? <LoaderCircle className="sd-spin" size={15} /> : <FileText size={15} />} Preview</button>
+      <button className="sd-secondary-button" type="button" onClick={event => void openLog(log, event.currentTarget, searchResult?.contentMatchCount ? searchQuery : '')} disabled={isOpening || isDeleting}>{isOpening ? <LoaderCircle className="sd-spin" size={15} /> : <FileText size={15} />} Preview</button>
       <button className="sd-secondary-button" type="button" onClick={() => void saveCopy(log)} disabled={isSaving || isDeleting}>{isSaving ? <LoaderCircle className="sd-spin" size={15} /> : <Save size={15} />} Save copy</button>
       <button className="sd-secondary-button" type="button" onClick={() => void reviewBundle(log)} disabled={isActive || isBusy || bundleBusy} title={isActive ? 'Disconnect before exporting a bundle' : 'Review capture bundle'}><Archive size={15} /> Export bundle</button>
       <button className="sd-saved-log-delete" type="button" onClick={(event) => requestDeletion(log, event.currentTarget)} disabled={isActive || isBusy || bundleBusy} title={isActive ? 'Disconnect this active session before deleting its capture' : isBusy ? 'Wait for the current log operation to finish' : 'Delete saved log'} aria-label={`Delete ${log.fileName}`}><Trash2 size={15} /> Delete</button>
@@ -815,22 +827,4 @@ const SavedLogRow = memo(function SavedLogRow({ log, searchResult, isActive, isO
       onFavorite={() => actions.favorite(log.path, !organization?.favorite)}
       onTags={text => actions.saveTags(log.path, text)} />
   </div>;
-});
-
-// Leave the full preview in the DOM for selection and find, but let Chromium
-// defer wrapping off-screen groups. Never split a record or a CRLF pair.
-const LogPreviewText = memo(function LogPreviewText({ text }: { text: string }) {
-  if (!text) return <pre>The capture has not received any bytes yet.</pre>;
-  const blocks = [];
-  let start = 0;
-  while (start < text.length) {
-    const newline = text.indexOf('\n', start + 8192);
-    const end = newline < 0 ? text.length : newline + 1;
-    const block = text.slice(start, end);
-    let lines = block.endsWith('\n') ? 0 : 1;
-    for (let i = block.indexOf('\n'); i >= 0; i = block.indexOf('\n', i + 1)) lines++;
-    blocks.push(<span key={start} style={{ containIntrinsicBlockSize: `auto ${Math.max(1, lines)}lh` }}>{block}</span>);
-    start = end;
-  }
-  return <pre>{blocks}</pre>;
 });

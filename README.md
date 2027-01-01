@@ -30,6 +30,12 @@ BaudTide is an open-source Linux desktop app for monitoring ESP32, Arduino, and 
 
 Try sample recordings without hardware: **Saved logs → Examples**.
 
+## Finding text in a saved log
+
+Open **Saved logs → Preview** to search the first 1 MB of a capture. If the library found your term in the log content, the preview starts at the first available match. A match later in the file may be outside the preview.
+
+Use **Ctrl+F** or **⌘F** to focus **Find in preview**. Press **Enter** for the next match or **Shift+Enter** for the previous one. Search counts overlapping matches and ignores ASCII case unless **Match case** is on. **Copy preview** copies the entire preview unchanged. **Esc** returns to the library with its filters intact.
+
 ## Inspecting a live session
 
 - **History** searches up to 50 recent commands in the current session and mode. Load a result to edit it. Text uses the current line ending. Only an explicit send, repeat or sequence writes to the device.
