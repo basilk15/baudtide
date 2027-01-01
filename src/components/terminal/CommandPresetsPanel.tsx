@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Download, Upload } from 'lucide-react';
 import { CommandRepeater, commandBytes, loadCommandPresets, saveCommandPresets, MAX_COMMAND_PRESETS, MAX_REPEAT_SENDS, type SerialCommand } from '../../lib/serial/serialCommands';
 import { ThemedSelect } from '../ui/ThemedSelect';
 import { CommandPresetEditor } from './CommandPresetEditor';
+import { CommandPresetTransfer, type PresetTransfer } from './CommandPresetTransfer';
 import '../../styles/bench-tools.css';
 
 type Props = {
@@ -21,9 +23,13 @@ export function CommandPresetsPanel({ stopRef, identity, sessionId, enabled, dra
   const [name, setName] = useState('');
   const [editing, setEditing] = useState<{ preset: SerialCommand; position: number } | null>(null);
   const [editError, setEditError] = useState('');
+  const [transfer, setTransfer] = useState<PresetTransfer | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const importButton = useRef<HTMLButtonElement>(null);
+  const exportButton = useRef<HTMLButtonElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
   const summary = useRef<HTMLElement>(null);
-  const restoreFocus = useRef(false);
+  const restoreFocus = useRef<'edit' | 'import' | 'export' | null>(null);
   const [interval, setInterval] = useState('1');
   const [limited, setLimited] = useState(false);
   const [count, setCount] = useState('10');
@@ -43,14 +49,16 @@ export function CommandPresetsPanel({ stopRef, identity, sessionId, enabled, dra
   useLayoutEffect(() => {
     setEditing(null);
     setEditError('');
-    restoreFocus.current = false;
+    setTransfer(null);
+    restoreFocus.current = null;
   }, [identity, sessionId]);
   useLayoutEffect(() => {
-    if (!editing && restoreFocus.current) {
-      restoreFocus.current = false;
-      (editButton.current ?? summary.current)?.focus();
+    if (!editing && !transfer && restoreFocus.current) {
+      const button = { edit: editButton, import: importButton, export: exportButton }[restoreFocus.current].current;
+      restoreFocus.current = null;
+      (button && !button.disabled ? button : summary.current)?.focus();
     }
-  }, [editing]);
+  }, [editing, transfer]);
   useEffect(() => {
     const reload = () => {
       try { setPresets(loadCommandPresets(identity)); setReadable(true); }
@@ -65,7 +73,7 @@ export function CommandPresetsPanel({ stopRef, identity, sessionId, enabled, dra
   const selectedIndex = presets.findIndex(p => p.id === selectedId);
   const selected = presets[selectedIndex];
   const closeEditor = () => {
-    restoreFocus.current = true;
+    restoreFocus.current = 'edit';
     setEditing(null);
     setEditError('');
   };
@@ -129,11 +137,18 @@ export function CommandPresetsPanel({ stopRef, identity, sessionId, enabled, dra
   };
   return <div className="bt-command-tools" aria-label="Command presets and repeat sending">
     <details onToggle={event => {
-      if (!event.currentTarget.open) { setEditing(null); setEditError(''); }
+      if (!event.currentTarget.open) { setEditing(null); setEditError(''); setTransfer(null); }
     }}>
       <summary ref={summary}>{editing ? `Editing preset #${editing.position} · ${editing.preset.name}`
+        : transfer ? transfer.kind === 'import' ? 'Import command presets' : 'Export command presets'
         : <>Command presets {presets.length > 0 && <span>({presets.length})</span>}</>}</summary>
-      {editing ? <>
+      {transfer ? <CommandPresetTransfer transfer={transfer} identity={identity} saved={presets} disabled={!readable || repeating}
+        onRefresh={setPresets}
+        onClose={message => {
+          restoreFocus.current = transfer.kind;
+          setTransfer(null);
+          if (message) setStatus(message);
+        }} /> : editing ? <>
         <CommandPresetEditor preset={editing.preset} draft={draft} disabled={!readable || repeating} onSave={update} onCancel={closeEditor} />
         {editError && <p className="bt-preset-error" role="alert">{editError}</p>}
       </> : <>
@@ -158,7 +173,23 @@ export function CommandPresetsPanel({ stopRef, identity, sessionId, enabled, dra
             <button type="button" onClick={save} disabled={!readable || !draft.payload.trim() || !name.trim() || repeating}>Save current command</button>
           </div> : <p>All {MAX_COMMAND_PRESETS} slots are used. Select a preset to edit or delete it.</p>}
         </div>
-        {!presets.length && readable && <p>Save text or hex commands with their line ending. Presets are included when saving a bench setup.</p>}
+        {readable && <div className="bt-preset-actions bt-preset-files">
+          <p>{presets.length ? 'Share presets as JSON' : 'Save text or hex commands with their line ending. Bench setups include saved presets.'}</p>
+          <input hidden ref={fileInput} key={JSON.stringify([identity, sessionId])} type="file" accept=".json,application/json"
+            aria-label="Command presets file" onChange={event => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (file && !repeating && summary.current?.closest('details')?.open) {
+                setStatus('');
+                setTransfer({ kind: 'import', file });
+              }
+            }} />
+          {presets.length < MAX_COMMAND_PRESETS && <button type="button" ref={importButton} disabled={repeating}
+            onClick={() => fileInput.current?.click()}><Upload size={15} aria-hidden="true" />Import presets</button>}
+          {presets.length > 0 && <button type="button" ref={exportButton} disabled={repeating}
+            onClick={() => { setStatus(''); setTransfer({ kind: 'export', presets }); }}>
+            <Download size={15} aria-hidden="true" />Export presets</button>}
+        </div>}
       </>}
     </details>
     <div className={`bt-command-repeat${repeating ? ' is-running' : ''}`}>

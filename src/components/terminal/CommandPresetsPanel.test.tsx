@@ -3,6 +3,7 @@ import { act, createRef, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { loadCommandPresets, MAX_COMMAND_PRESETS, saveCommandPresets } from '../../lib/serial/serialCommands';
+import { serializeCommandPresets } from '../../lib/serial/commandPresetFile';
 import { defaultSerialConnectionSettings } from '../../lib/serial/serial';
 import { loadSessionWorkspaces, saveSessionWorkspace } from '../../lib/workspaces/sessionWorkspaces';
 import { CommandPresetsPanel } from './CommandPresetsPanel';
@@ -46,6 +47,129 @@ function button(text: string) {
 const click = (item: HTMLElement) => act(async () => item.click());
 const nameInput = () => host.querySelector<HTMLInputElement>('.bt-preset-editor .bt-preset-name input')!;
 const draftOption = () => host.querySelectorAll<HTMLInputElement>('input[type=radio]')[1];
+
+const incoming = { ...hex, id: 'incoming', name: 'Probe' };
+const packet = serializeCommandPresets([preset, incoming, { ...incoming, id: 'dup', lineEnding: 'none' },
+  { ...preset, id: 'third', name: 'Stop', payload: 'STOP' }]);
+const checks = () => host.querySelectorAll<HTMLInputElement>('.bt-preset-list input');
+
+async function chooseFile(text = async () => packet) {
+  const input = host.querySelector<HTMLInputElement>('input[type=file]')!;
+  Object.defineProperty(input, 'files', { value: [{ size: 1000, text }], configurable: true });
+  await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+}
+
+it('reviews a file, skips duplicates and adds only chosen commands without loading or sending', async () => {
+  saveCommandPresets(identity, [preset]);
+  await render();
+  await click(host.querySelector('summary')!);
+  await chooseFile();
+  expect([...checks()].map(box => box.disabled)).toEqual([true, false, true, false]);
+  expect(host.textContent).toContain('Same name, different command');
+  expect(host.textContent).toContain('Hex · no ending · 2 bytes');
+  expect(button('Add selected').disabled).toBe(true);
+  await click(checks()[1]);
+  expect(loadCommandPresets(identity)).toEqual([preset]);
+  await click(button('Add selected'));
+  const saved = loadCommandPresets(identity);
+  expect(saved).toEqual([preset, { ...incoming, id: expect.any(String) }]);
+  expect(saved[1].id).not.toBe(incoming.id);
+  expect(document.activeElement).toBe(button('Import presets'));
+  expect(props.onLoad).not.toHaveBeenCalled();
+  expect(props.onSend).not.toHaveBeenCalled();
+});
+
+it('honors free slots, preserves existing entries and allows retries after a storage failure', async () => {
+  const saved = Array.from({ length: MAX_COMMAND_PRESETS - 1 }, (_, i) => ({ ...preset, id: String(i) }));
+  saveCommandPresets(identity, saved);
+  await render();
+  await click(host.querySelector('summary')!);
+  await chooseFile();
+  await click(button('Select all'));
+  expect(button('Add selected').disabled).toBe(true);
+  expect(host.textContent).toContain('1 slot free');
+  await click(checks()[3]);
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('Full'); });
+  await click(button('Add selected'));
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('try again');
+  expect(loadCommandPresets(identity)).toEqual(saved);
+  expect(checks()[1].checked).toBe(true);
+  await click(button('Add selected'));
+  expect(loadCommandPresets(identity)).toEqual([...saved, { ...incoming, id: expect.any(String) }]);
+  expect(document.activeElement).toBe(host.querySelector('summary'));
+  expect(button('Export presets').disabled).toBe(false);
+});
+
+it('does not overwrite a library changed outside this terminal during file review', async () => {
+  await render();
+  await click(host.querySelector('summary')!);
+  await chooseFile();
+  await click(checks()[0]);
+  localStorage.setItem(`baudtide.command-presets.v1.${identity}`, JSON.stringify([incoming]));
+  await click(button('Add selected'));
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('changed');
+  expect(loadCommandPresets(identity)).toEqual([incoming]);
+  expect(checks()[0].checked).toBe(false);
+  expect(checks()[1].disabled).toBe(true);
+  await click(checks()[0]);
+  await click(button('Add selected'));
+  expect(loadCommandPresets(identity)).toEqual([incoming, { ...preset, id: expect.any(String) }]);
+});
+
+it('keeps a repeat independent and blocks import until it stops', async () => {
+  await render();
+  await click(host.querySelector('summary')!);
+  await chooseFile();
+  await click(checks()[0]);
+  await click(button('Start repeating'));
+  expect(button('Add selected').disabled).toBe(true);
+  await click(button('Stop repeating'));
+  await click(button('Add selected'));
+  expect(loadCommandPresets(identity)).toHaveLength(1);
+  expect(props.onSend).toHaveBeenCalledTimes(1);
+});
+
+it('discards pending imports on session changes and allows cancelling invalid files', async () => {
+  await render();
+  await click(host.querySelector('summary')!);
+  let finish!: (json: string) => void;
+  await chooseFile(() => new Promise(resolve => { finish = resolve; }));
+  await render({ sessionId: 'second', identity: 'other' });
+  await act(async () => finish(packet));
+  expect(checks()).toHaveLength(0);
+  await chooseFile(async () => 'not json');
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('version 1');
+  await click(button('Cancel'));
+  expect(document.activeElement).toBe(button('Import presets'));
+  expect(loadCommandPresets(identity)).toEqual([]);
+  expect(loadCommandPresets('other')).toEqual([]);
+});
+
+it('requires an explicit export selection, supports Escape and downloads only checked presets', async () => {
+  saveCommandPresets(identity, [preset, incoming]);
+  await render();
+  await click(host.querySelector('summary')!);
+  await click(button('Export presets'));
+  expect(button('Download JSON').disabled).toBe(true);
+  await click(button('Select all'));
+  await act(async () => { checks()[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+  expect(document.activeElement).toBe(button('Export presets'));
+  await click(button('Export presets'));
+  await click(checks()[1]);
+  const blob = vi.fn(() => 'blob:presets');
+  vi.stubGlobal('URL', { createObjectURL: blob, revokeObjectURL: vi.fn() });
+  vi.useFakeTimers();
+  try {
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    await click(button('Download JSON'));
+    expect(download).toHaveBeenCalledOnce();
+    expect(blob).toHaveBeenCalledWith(expect.objectContaining({ size: new Blob([serializeCommandPresets([incoming])]).size }));
+    vi.advanceTimersByTime(1000);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:presets');
+  } finally { vi.useRealTimers(); }
+  expect(props.onLoad).not.toHaveBeenCalled();
+  expect(props.onSend).not.toHaveBeenCalled();
+});
 
 async function edit() {
   await render();

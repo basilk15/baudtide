@@ -24,6 +24,12 @@ Build and upload firmware separately. Select the serial port and match the baud 
 
 For a repeatable test, create a **Command sequence** with response checks, timeouts, and delays. Results stay with the capture. Choose **Export JSON** to share a saved sequence and **Import sequence** to review and save it on another bench.
 
+### Share command presets
+
+In **Live terminal → Command presets**, choose **Export presets**, select the commands to share, then choose **Download JSON**. Check the payloads for sensitive data first. The file contains names, commands, modes, and line endings. Device details stay local.
+
+On the receiving board's terminal, choose **Import presets**. Review the commands and select **Add selected**. Matching presets are skipped. If two commands share a name, you can keep both and rename one afterward. Importing leaves the current draft, existing presets, and saved bench setups unchanged. It sends nothing to the board.
+
 ## Plot signals and compare runs
 
 In **Visualize**, plot JSON, key/value, CSV, or TSV data. Choose a custom decoder for other formats. Overlay signals to compare their timing or separate them to see individual scales. Scroll to zoom and double-click to reset.

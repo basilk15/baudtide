@@ -3,7 +3,7 @@ import { commandBytes, type SerialCommand } from '../../lib/serial/serialCommand
 
 type Draft = Pick<SerialCommand, 'payload' | 'mode' | 'lineEnding'>;
 
-function describe(command: Draft) {
+export function describePreset(command: Draft) {
   try {
     const count = commandBytes(command).length;
     const format = command.mode === 'hex' ? 'Hex · no ending'
@@ -27,10 +27,10 @@ export function CommandPresetEditor({ preset, draft, disabled, onSave, onCancel 
   const [name, setName] = useState(preset.name);
   const [replace, setReplace] = useState(false);
   const group = useId();
-  const saved = useMemo(() => describe(preset), [preset]);
+  const saved = useMemo(() => describePreset(preset), [preset]);
   const different = draft.payload !== preset.payload || draft.mode !== preset.mode
     || (draft.mode === 'text' && draft.lineEnding !== preset.lineEnding);
-  const current = useMemo(() => different && draft.payload.trim() ? describe(draft) : null, [different, draft]);
+  const current = useMemo(() => different && draft.payload.trim() ? describePreset(draft) : null, [different, draft]);
   // An opt-in applies only to the exact command reviewed, including its ending.
   useLayoutEffect(() => setReplace(false), [draft.payload, draft.mode, draft.lineEnding]);
   const renamed = !!name.trim() && name.trim() !== preset.name;
