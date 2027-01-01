@@ -40,6 +40,7 @@ Use **Ctrl+F** or **⌘F** to find text on the current page. Press **Enter** for
 
 ## Inspecting a live session
 
+- In **Command presets**, choose a saved command and select **Edit preset** to rename it. To replace the command, change the draft in the terminal, review the two versions, then select **Use current draft** and **Save changes**. Editing works with all 24 slots filled. It sends nothing to the device and leaves previously saved bench setups unchanged.
 - **History** searches up to 50 recent commands in the current session and mode. Load a result to edit it. Text uses the current line ending. Only an explicit send, repeat or sequence writes to the device.
 - **Preview bytes** shows the byte count and hexadecimal data for the current draft. Text includes UTF-8 encoding and the selected ending. Hex mode adds no ending.
 - **Limit sends** sets a total from 1 to 10,000, including the first immediate write. Leave it unchecked for continuous repeats. Stop cancels future writes.

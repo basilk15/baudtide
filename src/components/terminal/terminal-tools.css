@@ -81,6 +81,117 @@
   color: var(--color-ink);
   min-height: 32px;
 }
+.bt-command-tools details {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+.bt-command-tools .bt-command-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.bt-preset-row,
+.bt-preset-actions,
+.bt-preset-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+.bt-preset-row > .sd-themed-select,
+.bt-preset-name,
+.bt-preset-name input,
+.bt-preset-actions p {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.sd-monitor .bt-command-tools details :is(button, .bt-preset-name input) {
+  height: auto;
+  min-height: 36px;
+  border-radius: var(--radius-control);
+  border-color: var(--color-border);
+  background: var(--color-app-raised);
+  color: var(--color-ink-soft);
+  font: inherit;
+}
+.sd-monitor .bt-command-tools details :is(.bt-preset-name input, .sd-themed-select-trigger) {
+  background: var(--color-app);
+  color: var(--color-ink);
+}
+.sd-monitor .bt-command-tools details button:enabled:hover { border-color: var(--color-accent); }
+.sd-monitor .bt-command-tools details .sd-themed-select-options button {
+  background: transparent;
+  border: 0;
+}
+.sd-monitor .bt-command-tools details .sd-themed-select-options button:is(:hover, :focus-visible, .is-selected) {
+  color: var(--color-ink);
+  background: var(--color-accent-soft);
+}
+.sd-monitor .bt-command-tools details :focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+.bt-preset-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-sm);
+  padding-block: var(--space-xs) var(--space-sm);
+}
+.bt-preset-choices {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: var(--space-xs);
+}
+.bt-preset-command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-2xs);
+  padding: var(--space-xs) var(--space-sm);
+  border-inline-start: 3px solid var(--color-border);
+  background: var(--color-app);
+}
+.bt-preset-command[data-chosen="true"] { border-color: var(--color-accent); }
+.bt-preset-command label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: 32px;
+  color: var(--color-ink);
+  font-weight: 600;
+}
+.bt-preset-command label:has(input) { cursor: pointer; }
+.bt-command-tools .bt-preset-command input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--color-accent);
+}
+.bt-preset-command code {
+  max-height: 5lh;
+  overflow: auto;
+  white-space: pre-wrap;
+  font: var(--text-xs)/1.5 var(--font-data);
+  color: var(--color-ink);
+  user-select: text;
+}
+.bt-preset-actions p, .bt-preset-command span { color: var(--color-ink-muted); }
+.sd-monitor .bt-command-tools .bt-preset-actions button[type="submit"] {
+  color: var(--color-on-accent);
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  font-weight: 600;
+}
+.bt-preset-error, .bt-preset-actions p[role="alert"] { color: var(--color-danger); }
+.bt-command-tools > p { overflow-wrap: anywhere; }
+@container (max-width: 34rem) {
+  .bt-preset-choices { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
+  .bt-preset-row > .sd-themed-select, .bt-preset-name, .bt-preset-actions p { flex-basis: 100%; }
+  .bt-preset-row > button, .bt-preset-actions button { flex: 1 1 auto; }
+  .sd-monitor .bt-command-tools details :is(button, .bt-preset-name input) { min-height: 44px; }
+  .bt-preset-name input { flex-basis: 100%; font-size: var(--text-sm); }
+}
 .sd-monitor .bt-command-repeat { border-color: var(--color-border-subtle); }
 .sd-monitor .bt-command-repeat.is-running { border-color: var(--color-accent); }
 .sd-monitor .bt-command-repeat > span {

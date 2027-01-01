@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { defaultPreferences } from './lib/preferences/preferences';
 import { saveCommandSequences } from './lib/serial/commandSequences';
+import { loadCommandPresets, saveCommandPresets } from './lib/serial/serialCommands';
 import App from './App';
 
 const loadVisualize = vi.hoisted(() => vi.fn());
@@ -373,6 +374,42 @@ async function editInput(selector: string, value: string) {
   });
   return input;
 }
+
+it('updates a preset from the terminal draft without sending, then loads the new bytes and ending', async () => {
+  const preset = { id: 'cal', name: 'Calibration', mode: 'text', payload: 'READ', lineEnding: 'lf' } as const;
+  saveCommandPresets(identity, [preset]);
+  await act(async () => root.render(<App />));
+  await act(async () => vi.advanceTimersByTimeAsync(140));
+  const choose = async (selector: string, text: string) => {
+    await act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
+    const option = [...host.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(item => item.textContent === text);
+    await act(async () => option!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(20));
+  };
+  await act(async () => host.querySelector<HTMLElement>('.bt-command-tools summary')!.click());
+  const picker = '.bt-command-controls .sd-themed-select-trigger';
+  await choose(picker, '#1 · Calibration · text');
+  await editInput('.sd-send-row input', 'READ °C');
+  await choose('[aria-label^="Line ending"]', 'CRLF');
+  await act(async () => button('Edit preset').click());
+  const form = host.querySelector('.bt-preset-editor')!;
+  expect(form.textContent).toContain('Text · LF · 5 bytes');
+  expect(form.textContent).toContain('Text · CRLF · 10 bytes');
+  expect(button('Save changes').disabled).toBe(true);
+  await act(async () => form.querySelectorAll<HTMLInputElement>('input[type=radio]')[1].click());
+  await editInput('.bt-preset-editor .bt-preset-name input', 'Temperature');
+  await act(async () => button('Save changes').click());
+  expect(loadCommandPresets(identity)).toEqual([{ ...preset, name: 'Temperature', payload: 'READ °C', lineEnding: 'crlf' }]);
+  expect(document.activeElement).toBe(button('Edit preset'));
+  await editInput('.sd-send-row input', 'OTHER');
+  await choose('[aria-label^="Line ending"]', 'LF');
+  await choose(picker, '#1 · Temperature · text');
+  expect(host.querySelector<HTMLInputElement>('.sd-send-row input')?.value).toBe('READ °C');
+  expect(writes).toEqual([]);
+  expect(desktop.invoke).not.toHaveBeenCalledWith('send_serial_bytes', expect.anything());
+  await act(async () => button('Send').click());
+  expect(writes).toEqual(['READ °C\r\n']);
+});
 
 it('searches only the current session and mode, recalling payloads without sending', async () => {
   const saved = { version: 1, sendMode: 'text', lineEnding: 'crlf', commandHistory: {
